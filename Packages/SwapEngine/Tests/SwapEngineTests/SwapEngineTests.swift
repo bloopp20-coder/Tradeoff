@@ -1,0 +1,620 @@
+import Testing
+@testable import SwapEngine
+
+// MARK: - Helpers
+
+private let engine = SwapEngine()
+
+private func at(_ h: Int, _ m: Int = 0) -> Minute { Clock.at(h, m) }
+
+private func block(_ id: String, _ category: String, _ start: Minute, _ duration: Minute,
+                   hard: Bool = false, priority: Int = 5) -> Block {
+    Block(id: id, title: id, categoryID: category, start: start, duration: duration, isHard: hard, priority: priority)
+}
+
+private func swap(_ day: Day, missed: String, doing category: String, now: Minute) throws -> SwapOutcome {
+    try engine.checkIn(day: day, missedID: missed, answer: .doingSomethingElse(categoryID: category), now: now)
+}
+
+/// Rules every outcome must follow.
+private func expectSane(_ outcome: SwapOutcome, sourceLocation: SourceLocation = #_sourceLocation) {
+    let after = outcome.after
+    // No two blocks overlap.
+    for (i, a) in after.blocks.enumerated() {
+        for b in after.blocks[(i + 1)...] {
+            #expect(!a.overlaps(b), "\(a.id) overlaps \(b.id)", sourceLocation: sourceLocation)
+        }
+    }
+    // Hard blocks never move or change.
+    for hard in outcome.before.blocks where hard.isHard {
+        #expect(after.block(id: hard.id) == hard, "hard block \(hard.id) changed", sourceLocation: sourceLocation)
+    }
+    // Anything the engine placed or moved ends by end of day.
+    for change in outcome.changes {
+        if let moved = change.after, change.kind != .statusChanged {
+            #expect(moved.end <= after.endOfDay, "\(moved.id) ends after end of day", sourceLocation: sourceLocation)
+        }
+    }
+}
+
+// MARK: - The classic case
+
+@Suite("Classic swap")
+struct ClassicSwapTests {
+    @Test("Homework missed, playing games: gaming moves up, homework moves to tonight")
+    func homeworkAndGaming() throws {
+        let day = SampleDays.schoolDay
+        let outcome = try swap(day, missed: "homework", doing: "gaming", now: at(16, 10))
+
+        #expect(outcome.kind == .swapped(partnerID: "gaming"))
+        let gaming = try #require(outcome.after.block(id: "gaming"))
+        #expect(gaming.start == at(16, 10))
+        #expect(gaming.end == at(17))          // fills the rest of the homework slot
+        #expect(gaming.status == .started)
+
+        let homework = try #require(outcome.after.block(id: "homework"))
+        #expect(homework.start == at(20))
+        #expect(homework.duration == 60)
+        #expect(homework.status == .swapped)
+
+        // Nothing else moved.
+        for id in ["breakfast", "school", "snack", "exercise", "dinner", "free", "sleep"] {
+            #expect(outcome.after.block(id: id) == day.block(id: id), "\(id) changed")
+        }
+        #expect(!outcome.needsDecision)
+        #expect(outcome.event?.summary == "Gaming moves up to now. Homework moves to 8:00 PM.")
+        expectSane(outcome)
+    }
+
+    @Test("\"I'm doing it\" only marks the block started")
+    func doingIt() throws {
+        let day = SampleDays.schoolDay
+        let outcome = try engine.checkIn(day: day, missedID: "homework", answer: .doingIt, now: at(16, 10))
+        #expect(outcome.kind == .markedStarted)
+        #expect(outcome.after.block(id: "homework")?.status == .started)
+        #expect(outcome.changes.count == 1)
+        #expect(outcome.changes.first?.kind == .statusChanged)
+        #expect(outcome.event == nil)
+    }
+
+    @Test("Answering with the missed block's own category counts as doing it")
+    func sameCategoryIsDoingIt() throws {
+        let outcome = try swap(SampleDays.schoolDay, missed: "homework", doing: "homework", now: at(16, 10))
+        #expect(outcome.kind == .markedStarted)
+    }
+}
+
+// MARK: - Matching
+
+@Suite("Matching the later block")
+struct MatchingTests {
+    @Test("Picks the closest later block of the same category")
+    func closestInTime() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60),
+            block("game-late", "gaming", at(21), 60),
+            block("game-soon", "gaming", at(19), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.kind == .swapped(partnerID: "game-soon"))
+    }
+
+    @Test("Ignores blocks earlier than now")
+    func ignoresEarlier() throws {
+        let day = Day(blocks: [
+            block("game-morning", "gaming", at(9), 60),
+            block("hw", "homework", at(16), 60),
+            block("game-night", "gaming", at(21), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.kind == .swapped(partnerID: "game-night"))
+        #expect(outcome.after.block(id: "game-morning") == day.block(id: "game-morning"))
+    }
+
+    @Test("Same distance: picks the duration closest to the missed block")
+    func durationTieBreak() throws {
+        // Two gaming blocks can't share a start, so compare via a category with equal distance is impossible;
+        // instead check the duration rule between equally-distant candidates in different days of the sort.
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60),
+            block("game-a", "gaming", at(20), 120),
+            block("game-b", "gaming", at(20), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.kind == .swapped(partnerID: "game-b"))
+    }
+
+    @Test("Never picks a hard block, even in a matching category")
+    func neverHard() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60),
+            block("tournament", "gaming", at(19), 60, hard: true),
+            block("game", "gaming", at(21), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.kind == .swapped(partnerID: "game"))
+        #expect(outcome.after.block(id: "tournament") == day.block(id: "tournament"))
+    }
+
+    @Test("Non-flexible categories are never pulled forward")
+    func onlyFlexible() throws {
+        // Exercise exists later, but Exercise is not a leisure category → fallback.
+        let outcome = try swap(SampleDays.schoolDay, missed: "homework", doing: "exercise", now: at(16, 10))
+        #expect(outcome.kind == .tookTimeFrom(blockID: "free"))
+        #expect(outcome.after.block(id: "exercise") == SampleDays.schoolDay.block(id: "exercise"))
+    }
+}
+
+// MARK: - Duration mismatches and collisions
+
+@Suite("Fitting the day")
+struct FittingTests {
+    @Test("Missed block longer than the slot pushes later flexible blocks")
+    func longerPushes() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 90, priority: 8),
+            block("game", "gaming", at(20), 60, priority: 2),
+            block("free", "free", at(21), 60, priority: 1),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.after.block(id: "game")?.start == at(16, 10))
+        #expect(outcome.after.block(id: "game")?.duration == 60)   // never longer than its own block
+        #expect(outcome.after.block(id: "hw")?.start == at(20))
+        #expect(outcome.after.block(id: "hw")?.end == at(21, 30))
+        #expect(outcome.after.block(id: "free")?.start == at(21, 30))
+        #expect(outcome.notes.contains("Pushed free to 9:30 PM."))
+        expectSane(outcome)
+    }
+
+    @Test("Missed block shorter than the slot leaves the rest free and moves nothing else")
+    func shorterLeavesGap() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 30),
+            block("game", "gaming", at(20), 120),
+            block("free", "free", at(22), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.after.block(id: "game")?.duration == 20)     // trimmed to the missed slot
+        #expect(outcome.after.block(id: "hw")?.start == at(20))
+        #expect(outcome.after.block(id: "hw")?.duration == 30)
+        #expect(outcome.after.block(id: "free") == day.block(id: "free"))
+        expectSane(outcome)
+    }
+
+    @Test("Missed block is split around a hard block, never overlapping it")
+    func splitAroundHard() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60, priority: 8),
+            block("game", "gaming", at(18), 30, priority: 2),
+            block("dinner", "meals", at(18, 30), 45, hard: true),
+            block("free", "free", at(19, 15), 60, priority: 1),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        let first = try #require(outcome.after.block(id: "hw"))
+        let second = try #require(outcome.after.block(id: "hw#2"))
+        #expect(first.start == at(18) && first.duration == 30)
+        #expect(second.start == at(19, 15) && second.duration == 30)
+        #expect(second.title == "hw (cont.)")
+        #expect(outcome.after.block(id: "free")?.start == at(19, 45))
+        #expect(outcome.after.block(id: "dinner") == day.block(id: "dinner"))
+        expectSane(outcome)
+    }
+
+    @Test("The activity block is trimmed so it stops before a hard block")
+    func activityStopsAtHard() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60),
+            block("call", "class", at(16, 30), 30, hard: true),   // overlapping hard block
+            block("game", "gaming", at(20), 60),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.after.block(id: "game")?.end == at(16, 30))
+        expectSane(outcome)
+    }
+
+    @Test("Higher priority keeps its spot; lower priority gets pushed")
+    func priorityOrder() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60, priority: 8),
+            block("game", "gaming", at(18), 30, priority: 2),
+            block("low", "free", at(18, 30), 30, priority: 1),
+            block("high", "study", at(19), 30, priority: 9),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "gaming", now: at(16, 10))
+        #expect(outcome.after.block(id: "hw")?.start == at(18))
+        #expect(outcome.after.block(id: "high")?.start == at(19))
+        #expect(outcome.after.block(id: "low")?.start == at(19, 30))
+        expectSane(outcome)
+    }
+}
+
+// MARK: - End of day
+
+@Suite("End-of-day overflow")
+struct OverflowTests {
+    @Test("Blocks that don't fit are listed for a decision instead of scheduled late")
+    func overflowNeedsDecision() throws {
+        let day = SampleDays.tightEvening
+        let outcome = try swap(day, missed: "t-homework", doing: "gaming", now: at(18, 10))
+        #expect(outcome.needsDecision)
+        #expect(outcome.overflow.map(\.id) == ["t-homework#2", "t-free"])
+        #expect(outcome.overflow.first?.duration == 60)
+        #expect(outcome.after.block(id: "t-homework")?.start == at(21))
+        #expect(outcome.after.block(id: "t-homework")?.duration == 60)
+        #expect(outcome.after.block(id: "t-free") == nil)
+        expectSane(outcome)
+    }
+
+    @Test("Resolve: drop one, move the other to tomorrow")
+    func resolve() throws {
+        let outcome = try swap(SampleDays.tightEvening, missed: "t-homework", doing: "gaming", now: at(18, 10))
+        let resolved = engine.resolve(outcome, decisions: ["t-homework#2": .moveToTomorrow, "t-free": .drop])
+        #expect(!resolved.needsDecision)
+        #expect(resolved.after.tomorrow.map(\.id) == ["t-homework#2"])
+        #expect(resolved.after.tomorrow.first?.duration == 60)
+        #expect(resolved.after.block(id: "t-free") == nil)
+    }
+
+    @Test("Resolve without decisions moves everything to tomorrow")
+    func resolveDefault() throws {
+        let outcome = try swap(SampleDays.tightEvening, missed: "t-homework", doing: "gaming", now: at(18, 10))
+        let resolved = engine.resolve(outcome, decisions: [:])
+        #expect(resolved.after.tomorrow.count == 2)
+    }
+}
+
+// MARK: - Fallback
+
+@Suite("No matching block")
+struct FallbackTests {
+    @Test("Takes all of the lowest-priority flexible block when it's not longer than the missed block")
+    func takesWholeBlock() throws {
+        let day = SampleDays.schoolDay
+        let outcome = try swap(day, missed: "homework", doing: "exercise", now: at(16, 10))
+        #expect(outcome.kind == .tookTimeFrom(blockID: "free"))
+        #expect(outcome.after.block(id: "free") == nil)
+        #expect(outcome.after.block(id: "homework")?.start == at(21))
+        let activity = try #require(outcome.after.block(id: "homework~exercise"))
+        #expect(activity.start == at(16, 10) && activity.end == at(17))
+        #expect(activity.status == .started)
+        #expect(outcome.notes.contains { $0.hasPrefix("Took all of Free time") })
+        #expect(outcome.event?.summary == "Homework moves to 9:00 PM, taking time from Free time.")
+        expectSane(outcome)
+    }
+
+    @Test("Shortens the donor block when it's longer, and says what was taken")
+    func shortensDonor() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 30),
+            block("free", "free", at(20), 90, priority: 1),
+            block("game", "gaming", at(22), 30, priority: 2),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "exercise", now: at(16, 10))
+        #expect(outcome.after.block(id: "hw")?.start == at(20))
+        let free = try #require(outcome.after.block(id: "free"))
+        #expect(free.start == at(20, 30) && free.duration == 60)
+        #expect(outcome.after.block(id: "game") == day.block(id: "game"))
+        #expect(outcome.notes.contains("Took 30 min from free at 8:00 PM."))
+        expectSane(outcome)
+    }
+
+    @Test("No flexible time at all: first free slot")
+    func noFlexibleTime() throws {
+        let day = Day(blocks: [
+            block("hw", "homework", at(16), 60),
+            block("dinner", "meals", at(18), 60, hard: true),
+            block("reading", "study", at(19), 30),
+        ])
+        let outcome = try swap(day, missed: "hw", doing: "exercise", now: at(16, 10))
+        #expect(outcome.kind == .noFlexibleTime)
+        #expect(outcome.after.block(id: "hw")?.start == at(17))
+        #expect(outcome.after.block(id: "reading") == day.block(id: "reading"))
+        expectSane(outcome)
+    }
+}
+
+// MARK: - Errors
+
+@Suite("Errors")
+struct ErrorTests {
+    @Test func unknownBlock() {
+        #expect(throws: SwapError.blockNotFound("nope")) {
+            try swap(SampleDays.schoolDay, missed: "nope", doing: "gaming", now: at(16, 10))
+        }
+    }
+
+    @Test func unknownCategory() {
+        #expect(throws: SwapError.unknownCategory("knitting")) {
+            try swap(SampleDays.schoolDay, missed: "homework", doing: "knitting", now: at(16, 10))
+        }
+    }
+
+    @Test func hardBlockNeverMoves() {
+        #expect(throws: SwapError.hardBlockCannotMove("school")) {
+            try swap(SampleDays.schoolDay, missed: "school", doing: "gaming", now: at(8, 10))
+        }
+    }
+
+    @Test func startedBlockIsNotPending() throws {
+        let started = try engine.checkIn(day: SampleDays.schoolDay, missedID: "homework", answer: .doingIt, now: at(16, 10))
+        #expect(throws: SwapError.blockNotPending("homework")) {
+            try swap(started.after, missed: "homework", doing: "gaming", now: at(16, 20))
+        }
+    }
+}
+
+// MARK: - Undo and determinism
+
+@Suite("Undo and determinism")
+struct UndoTests {
+    @Test("Undo restores the day exactly")
+    func undoRestores() throws {
+        var session = DaySession(day: SampleDays.schoolDay)
+        try session.commit(try swap(session.day, missed: "homework", doing: "gaming", now: at(16, 10)))
+        #expect(session.day != SampleDays.schoolDay)
+        #expect(session.log.count == 1)
+        let undid = session.undo()
+        #expect(undid)
+        #expect(session.day == SampleDays.schoolDay)
+        #expect(session.log.isEmpty)
+        #expect(!session.canUndo)
+        let undidAgain = session.undo()
+        #expect(!undidAgain)
+    }
+
+    @Test("Undo goes back one step at a time")
+    func multipleUndo() throws {
+        var session = DaySession(day: SampleDays.schoolDay)
+        try session.commit(try swap(session.day, missed: "homework", doing: "gaming", now: at(16, 10)))
+        let afterFirst = session.day
+        try session.commit(try swap(session.day, missed: "exercise", doing: "free", now: at(17, 10)))
+        #expect(session.log.count == 2)
+        session.undo()
+        #expect(session.day == afterFirst)
+        session.undo()
+        #expect(session.day == SampleDays.schoolDay)
+    }
+
+    @Test("Commit refuses an outcome computed from a different day")
+    func staleOutcome() throws {
+        var session = DaySession(day: SampleDays.schoolDay)
+        let outcome = try swap(SampleDays.weekend, missed: "w-study", doing: "gaming", now: at(11, 10))
+        #expect(throws: SwapError.staleOutcome) { try session.commit(outcome) }
+    }
+
+    @Test("Commit refuses unresolved overflow, accepts it once resolved")
+    func unresolvedOverflow() throws {
+        var session = DaySession(day: SampleDays.tightEvening)
+        let outcome = try swap(session.day, missed: "t-homework", doing: "gaming", now: at(18, 10))
+        #expect(throws: SwapError.unresolvedOverflow) { try session.commit(outcome) }
+        try session.commit(engine.resolve(outcome, decisions: [:]))
+        #expect(session.day.tomorrow.count == 2)
+        session.undo()
+        #expect(session.day == SampleDays.tightEvening)
+    }
+
+    @Test("Same input, same output, whatever order the blocks were given in")
+    func deterministic() throws {
+        let shuffled = Day(blocks: SampleDays.schoolDay.blocks.reversed(), endOfDay: SampleDays.schoolDay.endOfDay)
+        let a = try swap(SampleDays.schoolDay, missed: "homework", doing: "gaming", now: at(16, 10))
+        let b = try swap(shuffled, missed: "homework", doing: "gaming", now: at(16, 10))
+        let c = try swap(SampleDays.schoolDay, missed: "homework", doing: "gaming", now: at(16, 10))
+        #expect(a == b)
+        #expect(a == c)
+    }
+
+    @Test("Every sample day, every movable block, every activity: rules always hold")
+    func exhaustiveInvariants() throws {
+        let activities = CategoryLibrary.standard.categories.map(\.id)
+        var checked = 0
+        for sample in SampleDays.all {
+            for missed in sample.day.blocks where !missed.isHard {
+                for activity in activities {
+                    let outcome = try swap(sample.day, missed: missed.id, doing: activity, now: missed.start + 10)
+                    expectSane(outcome)
+                    if outcome.kind != .markedStarted {
+                        // The missed block's full duration is kept: placed pieces + overflow.
+                        let placed = outcome.after.blocks
+                            .filter { $0.id == missed.id || $0.id.hasPrefix(missed.id + "#") }
+                            .reduce(0) { $0 + $1.duration }
+                        let left = outcome.overflow
+                            .filter { $0.id == missed.id || $0.id.hasPrefix(missed.id + "#") }
+                            .reduce(0) { $0 + $1.duration }
+                        #expect(placed + left == missed.duration, "\(sample.id)/\(missed.id)/\(activity)")
+                    }
+                    checked += 1
+                }
+            }
+        }
+        #expect(checked > 100)
+    }
+}
+
+// MARK: - Fixed and shifting schedules
+
+@Suite("Fixed and shifting schedules")
+struct ScheduleTests {
+    let routine = RoutineTemplate(
+        id: "weekday",
+        name: "School day",
+        weekdays: [2, 3, 4, 5, 6],
+        blocks: SampleDays.schoolDay.blocks,
+        endOfDay: SampleDays.schoolDay.endOfDay
+    )
+
+    @Test("Fixed routine: same layout every chosen weekday, distinct block ids")
+    func fixedRoutine() throws {
+        let monday = try #require(DayPlanner.day(weekday: 2, dateKey: "2026-12-14", routines: [routine], oneOff: nil))
+        let wednesday = try #require(DayPlanner.day(weekday: 4, dateKey: "2026-12-16", routines: [routine], oneOff: nil))
+        #expect(monday.blocks.map(\.start) == wednesday.blocks.map(\.start))
+        #expect(monday.blocks.map(\.title) == wednesday.blocks.map(\.title))
+        #expect(Set(monday.blocks.map(\.id)).isDisjoint(with: wednesday.blocks.map(\.id)))
+        #expect(DayPlanner.day(weekday: 1, dateKey: "2026-12-13", routines: [routine], oneOff: nil) == nil)
+    }
+
+    @Test("Swap works on a day made from a routine")
+    func swapOnRoutineDay() throws {
+        let day = routine.makeDay(dateKey: "2026-12-14")
+        let outcome = try swap(day, missed: "2026-12-14/homework", doing: "gaming", now: at(16, 10))
+        #expect(outcome.kind == .swapped(partnerID: "2026-12-14/gaming"))
+        #expect(outcome.after.block(id: "2026-12-14/homework")?.start == at(20))
+        expectSane(outcome)
+    }
+
+    @Test("Shifting schedule: a one-off day replaces the routine for that date")
+    func shiftingOverrides() throws {
+        let oneOff = SampleDays.weekend
+        let day = try #require(DayPlanner.day(weekday: 2, dateKey: "2026-12-14", routines: [routine], oneOff: oneOff))
+        #expect(day == oneOff)
+        let outcome = try swap(day, missed: "w-study", doing: "gaming", now: at(11, 10))
+        #expect(outcome.kind == .swapped(partnerID: "w-gaming"))
+        #expect(outcome.after.block(id: "w-study")?.start == at(16))
+        expectSane(outcome)
+    }
+}
+
+// MARK: - Understanding answers (layer 1)
+
+@Suite("Intent matcher")
+struct IntentMatcherTests {
+    let matcher = IntentMatcher()
+
+    @Test(arguments: [
+        ("I'm playing video games", "gaming"),
+        ("just chilling", "free"),
+        ("PLAYSTATION!", "gaming"),
+        ("watching YouTube", "free"),
+        ("I'm at the gym", "exercise"),
+        ("eating dinner", "meals"),
+    ])
+    func categories(text: String, expected: String) {
+        #expect(matcher.interpret(text, missedCategoryID: "homework") == .doingSomethingElse(categoryID: expected))
+    }
+
+    @Test(arguments: ["I'm on it", "starting now", "Doing it!", "I’m starting", "I'm doing my homework"])
+    func doingIt(text: String) {
+        #expect(matcher.interpret(text, missedCategoryID: "homework") == .doingIt)
+    }
+
+    @Test func snooze() {
+        #expect(matcher.interpret("snooze", missedCategoryID: "homework") == .snooze)
+        #expect(matcher.interpret("give me five minutes", missedCategoryID: "homework") == .snooze)
+    }
+
+    @Test func unknown() {
+        #expect(matcher.interpret("blorp", missedCategoryID: "homework") == .unknown)
+        #expect(matcher.interpret("", missedCategoryID: "homework") == .unknown)
+    }
+
+    @Test("Naming something other than the missed task wins")
+    func otherActivityWins() {
+        #expect(matcher.interpret("I should be doing homework but I'm watching YouTube", missedCategoryID: "homework")
+                == .doingSomethingElse(categoryID: "free"))
+    }
+
+    @Test("Whole words only: 'switching' is not the Nintendo Switch")
+    func wholeWords() {
+        #expect(matcher.interpret("switching tabs", missedCategoryID: "homework") == .unknown)
+    }
+}
+
+// MARK: - Small pieces
+
+@Suite("Detection and formatting")
+struct MiscTests {
+    @Test func missedDetection() throws {
+        let day = SampleDays.schoolDay
+        #expect(MissedDetector.missedBlocks(in: day, now: at(16, 9), grace: 10).isEmpty)
+        #expect(MissedDetector.missedBlocks(in: day, now: at(16, 10), grace: 10).map(\.id) == ["homework"])
+        #expect(MissedDetector.missedBlocks(in: day, now: at(17), grace: 10).isEmpty)
+        let started = try engine.checkIn(day: day, missedID: "homework", answer: .doingIt, now: at(16, 10)).after
+        #expect(MissedDetector.missedBlocks(in: started, now: at(16, 20), grace: 10).isEmpty)
+    }
+
+    @Test func clock() {
+        #expect(Clock.format(0) == "12:00 AM")
+        #expect(Clock.format(at(9, 5)) == "9:05 AM")
+        #expect(Clock.format(at(12)) == "12:00 PM")
+        #expect(Clock.format(at(20)) == "8:00 PM")
+        #expect(Clock.format(at(24, 30)) == "12:30 AM")
+    }
+
+    @Test func timelineText() {
+        let text = TimelineText.render(SampleDays.schoolDay, highlight: ["homework"])
+        #expect(text.contains("▸ 4:00 PM– 5:00 PM Homework"))
+        #expect(text.contains("School [HARD]"))
+    }
+}
+
+@Suite("App library and replan")
+struct AppLibraryAndReplanTests {
+    let engine = SwapEngine(library: .app)
+
+    func b(_ id: String, _ cat: String, _ h: Int, _ m: Int, _ dur: Int, hard: Bool = false, prio: Int = 5,
+           status: BlockStatus = .planned) -> Block {
+        Block(id: id, title: id, categoryID: cat, start: Clock.at(h, m), duration: dur, isHard: hard,
+              priority: prio, status: status)
+    }
+
+    @Test func everyAppCategoryIsFlexible() {
+        #expect(CategoryLibrary.app.categories.allSatisfy { $0.isFlexible })
+        #expect(CategoryLibrary.app.category(id: "gaming") == nil)
+        #expect(CategoryLibrary.app.category(id: "homework") == nil)
+    }
+
+    @Test func gamingAndHomeworkWordsMapToMergedCategories() {
+        let matcher = IntentMatcher(library: .app)
+        #expect(matcher.interpret("I'm playing fortnite", missedCategoryID: "study") == .doingSomethingElse(categoryID: "free"))
+        #expect(matcher.interpret("doing my homework", missedCategoryID: "exercise") == .doingSomethingElse(categoryID: "study"))
+    }
+
+    @Test func anyNonFixedTaskCanGiveTimeButFixedNeverMoves() throws {
+        let day = Day(blocks: [
+            b("study", "study", 16, 0, 60),
+            b("gym", "exercise", 18, 0, 60, prio: 2),
+            b("wind", "sleep", 22, 0, 30, hard: true),
+        ], endOfDay: 22 * 60 + 30)
+        let out = try engine.checkIn(day: day, missedID: "study", answer: .doingSomethingElse(categoryID: "free"),
+                                     now: Clock.at(16, 10))
+        #expect(out.after.block(id: "wind")?.start == Clock.at(22, 0))
+        // No later free-time block, so the lowest-priority flexible task (gym) gives its slot to study.
+        #expect(out.after.block(id: "study")?.start == Clock.at(18, 0))
+    }
+
+    @Test func replanMovesOverdueIntoFreeTimeByPriority() {
+        let day = Day(blocks: [
+            b("a", "study", 9, 0, 60, prio: 3),
+            b("b", "chores", 10, 0, 30, prio: 8),
+            b("fixed", "class", 13, 0, 60, hard: true),
+            b("later", "free", 15, 0, 60),
+            b("done", "meals", 8, 0, 30, status: .completed),
+        ], endOfDay: 22 * 60)
+        let r = Replanner.replan(day: day, now: Clock.at(12, 2))
+        #expect(r.after.block(id: "b")?.start == Clock.at(12, 5))      // higher priority first
+        #expect(r.after.block(id: "a")?.start == Clock.at(14, 0))      // after the fixed class
+        #expect(r.after.block(id: "later")?.start == Clock.at(15, 0))  // untouched
+        #expect(r.after.block(id: "done")?.start == Clock.at(8, 0))
+        #expect(r.overflow.isEmpty)
+    }
+
+    @Test func replanOverflowWhenDayIsFull() {
+        let day = Day(blocks: [
+            b("late", "study", 9, 0, 120),
+            b("busy", "work", 20, 0, 120, hard: true),
+        ], endOfDay: 22 * 60)
+        let r = Replanner.replan(day: day, now: Clock.at(19, 0))
+        #expect(r.overflow.map(\.id) == ["late"])
+        #expect(r.after.block(id: "late") == nil)
+    }
+
+    @Test func replanOnlyEndedLeavesRunningTaskForTheNudge() {
+        let day = Day(blocks: [
+            b("over", "study", 9, 0, 60),        // ended at 10:00, never started
+            b("running", "chores", 11, 30, 60),  // on right now, not started yet
+        ], endOfDay: 22 * 60)
+        let r = Replanner.replan(day: day, now: Clock.at(12, 0), grace: 10, onlyEnded: true)
+        #expect(r.moved.map(\.id) == ["over"])
+        #expect(r.after.block(id: "running")?.start == Clock.at(11, 30))
+        #expect(r.after.block(id: "over")?.start == Clock.at(12, 30))   // after the running task
+    }
+}

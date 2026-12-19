@@ -1,0 +1,175 @@
+import SwiftUI
+import SwapEngine
+import UserNotifications
+
+struct SettingsScreen: View {
+    @AppStorage("endOfDay") private var endOfDay = 23 * 60
+    @AppStorage("graceMinutes") private var graceMinutes = 10
+    @AppStorage("remindersOn") private var remindersOn = true
+    @AppStorage("remindBefore") private var remindBefore = 5
+    @AppStorage("checkInsOn") private var checkInsOn = true
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var permission: UNAuthorizationStatus = .notDetermined
+    @AppStorage(CalendarSync.settingKey) private var showCalendar = false
+    @AppStorage(VoiceAnswer.askAloudKey) private var askAloud = true
+    @AppStorage(NotificationScheduler.autoMoveKey) private var autoMove = true
+    @AppStorage(WidgetBridge.liveActivityKey) private var liveActivity = true
+    @State private var calendarDenied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Day ends at", selection: $endOfDay) {
+                        ForEach(Array(stride(from: 18 * 60, through: 23 * 60 + 30, by: 30)), id: \.self) { minute in
+                            Text(TimeFormat.time(minute)).tag(minute)
+                        }
+                    }
+                    Stepper("Check in \(graceMinutes) min after a missed start", value: $graceMinutes, in: 1...30)
+                } header: {
+                    Text("Day")
+                } footer: {
+                    Text("Swaps never schedule anything after the end of your day.")
+                }
+
+                Section {
+                    if permission == .denied {
+                        Button {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("Notifications are off. Turn them on in Settings", systemImage: "bell.slash")
+                        }
+                    }
+                    Toggle("Reminders", isOn: $remindersOn)
+                    if remindersOn {
+                        Picker("New tasks remind me", selection: $remindBefore) {
+                            Text("At start only").tag(0)
+                            Text("5 min before").tag(5)
+                            Text("10 min before").tag(10)
+                            Text("15 min before").tag(15)
+                            Text("30 min before").tag(30)
+                        }
+                    }
+                    Toggle("Nudge me to start", isOn: $checkInsOn)
+                    Toggle("Move missed tasks automatically", isOn: $autoMove)
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("If a task hasn't started \(graceMinutes) min in, you get a nudge with Start now, then up to two more, 15 min apart. A task that runs out without starting moves to your next free slot by itself, and you can undo that.")
+                }
+
+                Section {
+                    Toggle("Ask out loud and listen", isOn: $askAloud)
+                } header: {
+                    Text("Voice check-in")
+                } footer: {
+                    Text("When you tap “Doing something else”, Tradeoff asks what you're doing and listens for your answer. Speech is understood on this iPhone only. iOS doesn't let apps start talking on their own, so it only speaks once you choose to answer.")
+                }
+
+                Section {
+                    Toggle("Show the current task", isOn: $liveActivity)
+                } header: {
+                    Text("Lock Screen")
+                } footer: {
+                    Text("While a task is on, the Lock Screen and Dynamic Island show it with a countdown. For the Home Screen, add the “Now & next” widget: touch and hold the Home Screen, tap Edit › Add Widget, and search Tradeoff.")
+                }
+
+                Section {
+                    Toggle("Show Calendar events", isOn: $showCalendar)
+                    if calendarDenied {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: {
+                            Label("Calendar access is off. Allow it in Settings", systemImage: "calendar.badge.exclamationmark")
+                        }
+                    }
+                } header: {
+                    Text("Calendar")
+                } footer: {
+                    Text("Events from the Calendar app appear on your timeline as fixed tasks, so swaps plan around them. Change them in the Calendar app.")
+                }
+
+                Section {
+                    ForEach(CategoryLibrary.app.categories) { category in
+                        HStack(spacing: 12) {
+                            Image(systemName: CategoryStyle.icon(for: category.id))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(CategoryStyle.color(for: category.id).color, in: Circle())
+                            Text(category.name)
+                            Spacer()
+                        }
+                    }
+                } header: {
+                    Text("Categories")
+                } footer: {
+                    Text("Every task can trade time with a missed one, except tasks marked Fixed time (like Wake up and Wind down).")
+                }
+
+                Section {
+                    Button { UserDefaults.standard.set(false, forKey: "onboarded") } label: {
+                        Label("Show the intro again", systemImage: "sparkles")
+                    }
+                    Button {
+                        makeTestMissedTask()
+                    } label: {
+                        Label("Create a test missed task", systemImage: "exclamationmark.bubble")
+                    }
+                    NavigationLink {
+                        SwapHarnessView()
+                    } label: {
+                        Label("Swap engine test bench", systemImage: "hammer.fill")
+                    }
+                } header: {
+                    Text("Developer")
+                } footer: {
+                    Text("Adds \"Homework\" that started \(graceMinutes + 5) min ago and \"Gaming\" at 8:00 PM today, then shows its nudge card on the timeline.")
+                }
+
+                Section {
+                    Label("Everything stays on this iPhone. No account, no internet.", systemImage: "lock.shield.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .task(id: scenePhase) { permission = await NotificationScheduler.authorizationStatus() }
+            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity]) { NotificationScheduler.reschedule(in: context) }
+            .onChange(of: graceMinutes) { NotificationScheduler.reschedule(in: context) }
+            .onChange(of: showCalendar) { _, on in
+                Task {
+                    if on { calendarDenied = !(await CalendarSync.requestAccess()) }
+                    let today = Calendar.current.startOfDay(for: .now)
+                    let days = (-7..<21).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
+                    CalendarSync.sync(days: days, in: context)
+                    try? context.save()
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.canvas)
+        }
+    }
+
+    /// Sets up a missed task right now so the check-in can be tried without waiting.
+    private func makeTestMissedTask() {
+        let now = TimeFormat.minuteOfDay(.now)
+        let key = DayKey.key(for: .now)
+        RoutineApplier.ensureMaterialized(.now, in: context)
+        let homework = TaskDraft(title: "Homework", icon: "pencil",
+                                 colorName: CategoryStyle.color(for: "study").rawValue,
+                                 start: max(0, now - graceMinutes - 5), duration: 60, categoryID: "study")
+        let item = TaskItem(dayKey: key, draft: homework)
+        context.insert(item)
+        if now < 20 * 60 {
+            let gaming = TaskDraft(title: "Gaming", icon: "gamecontroller.fill",
+                                   colorName: TaskColor.purple.rawValue,
+                                   start: 20 * 60, duration: 60, categoryID: "free")
+            context.insert(TaskItem(dayKey: key, draft: gaming))
+        }
+        try? context.save()
+        AppState.shared.showTimeline += 1
+    }
+}
