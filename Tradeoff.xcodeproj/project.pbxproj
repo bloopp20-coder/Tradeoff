@@ -51,6 +51,11 @@
 			path = TradeoffWidgets;
 			sourceTree = "<group>";
 		};
+		A1000000000000000000002D /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,6 +82,7 @@
 			children = (
 				A10000000000000000000004 /* Tradeoff */,
 				A10000000000000000000025 /* TradeoffWidgets */,
+				A1000000000000000000002D /* Shared */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -109,6 +115,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000004 /* Tradeoff */,
+				A1000000000000000000002D /* Shared */,
 			);
 			name = Tradeoff;
 			packageProductDependencies = (
@@ -132,6 +139,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000025 /* TradeoffWidgets */,
+				A1000000000000000000002D /* Shared */,
 			);
 			name = TradeoffWidgets;
 			packageProductDependencies = (

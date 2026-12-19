@@ -618,3 +618,97 @@ struct AppLibraryAndReplanTests {
         #expect(r.after.block(id: "over")?.start == Clock.at(12, 30))   // after the running task
     }
 }
+
+// MARK: - Fitting into another day and finding patterns
+
+@Suite("Moving to another day")
+struct FitterTests {
+    @Test func fillsEarliestFreeSlotsInWindowMostImportantFirst() {
+        let tomorrow = Day(blocks: [block("wake", "sleep", at(7), 15, hard: true), block("class", "class", at(8), 120, hard: true)])
+        let a = block("a", "study", at(18), 60, priority: 3)
+        let b = block("b", "study", at(19), 30, priority: 8)
+        let result = Fitter.fit([a, b], into: tomorrow, window: at(7)..<at(23))
+        #expect(result.unplaced.isEmpty)
+        #expect(result.placed.first { $0.id == "b" }?.start == at(7, 15))
+        #expect(result.placed.first { $0.id == "a" }?.start == at(10))
+    }
+
+    @Test func returnsWhatDoesNotFit() {
+        let day = Day(blocks: [block("x", "work", at(6), 360, hard: true)], endOfDay: at(23))
+        let big = block("big", "study", at(9), 120)
+        let result = Fitter.fit([big], into: day, window: DayPart.morning.window)
+        #expect(result.placed.isEmpty)
+        #expect(result.unplaced.map(\.id) == ["big"])
+    }
+
+    @Test func ignoresItsOwnOldPlaceOnTheSameDay() {
+        let gym = block("gym", "exercise", at(20), 60)
+        let day = Day(blocks: [gym])
+        let result = Fitter.fit([gym], into: day, window: DayPart.morning.window)
+        #expect(result.placed.first?.start == at(6))
+    }
+}
+
+@Suite("Patterns")
+struct InsightTests {
+    private func fact(_ key: String, _ category: String, _ outcome: HistoryFact.Outcome, at start: Minute,
+                      late: Minute? = nil, instead: String? = nil, title: String? = nil) -> HistoryFact {
+        HistoryFact(taskKey: key, title: title ?? category, categoryID: category, outcome: outcome,
+                    plannedStart: start, minutesLate: late, insteadCategoryID: instead)
+    }
+
+    @Test func findsTheBadPartOfTheDay() {
+        let facts = [
+            fact("e1", "exercise", .miss, at: at(20)), fact("e2", "exercise", .miss, at: at(20)),
+            fact("e3", "exercise", .miss, at: at(21)), fact("e4", "exercise", .hit, at: at(19)),
+            fact("m1", "exercise", .hit, at: at(7)), fact("m2", "exercise", .hit, at: at(7)),
+            fact("m3", "exercise", .miss, at: at(8)),
+        ]
+        let insights = InsightFinder.find(facts)
+        #expect(insights.first == .timeOfDay(categoryID: "exercise", bad: .evening, badMisses: 3, badTotal: 4,
+                                             good: .morning, goodMisses: 1, goodTotal: 3))
+    }
+
+    @Test func aTaskThatWasMovedButThenStartedCountsAsAHit() {
+        let facts = [
+            fact("e1", "exercise", .miss, at: at(20)), fact("e1", "exercise", .hit, at: at(21)),
+            fact("e2", "exercise", .hit, at: at(20)), fact("e3", "exercise", .hit, at: at(20)),
+            fact("m1", "exercise", .hit, at: at(7)), fact("m2", "exercise", .hit, at: at(7)),
+            fact("m3", "exercise", .hit, at: at(8)),
+        ]
+        #expect(InsightFinder.timeOfDay(facts, minSamples: 3).isEmpty)
+    }
+
+    @Test func showsAtMostTheLimit() {
+        let facts = ["a", "b", "c"].flatMap { title in
+            (0..<3).map { fact("\(title)\($0)", "study", .hit, at: at(17), late: 30, title: title) }
+        }
+        #expect(InsightFinder.find(facts, limit: 2).count == 2)
+    }
+
+    @Test func needsEnoughSamples() {
+        let facts = [fact("e1", "exercise", .miss, at: at(20)), fact("e2", "exercise", .miss, at: at(20)),
+                     fact("m1", "exercise", .hit, at: at(7))]
+        #expect(InsightFinder.find(facts).isEmpty)
+    }
+
+    @Test func findsUsualLateStart() {
+        let facts = [12, 25, 18, 3].enumerated().map { i, late in
+            fact("h\(i)", "study", .hit, at: at(17), late: late, title: "Homework")
+        }
+        #expect(InsightFinder.lateStarts(facts, minSamples: 3) == [.lateStart(title: "Homework", typicalMinutes: 20, count: 4)])
+    }
+
+    @Test func onTimeStartsSayNothing() {
+        let facts = [0, 2, 5, 30].enumerated().map { i, late in
+            fact("h\(i)", "study", .hit, at: at(17), late: late, title: "Homework")
+        }
+        #expect(InsightFinder.lateStarts(facts, minSamples: 3).isEmpty)
+    }
+
+    @Test func findsWhatYouUsuallyDoInstead() {
+        let facts = (0..<4).map { fact("s\($0)", "study", .miss, at: at(16), instead: "free") }
+            + [fact("s9", "study", .miss, at: at(16), instead: "meals")]
+        #expect(InsightFinder.usualSwaps(facts, minSamples: 3) == [.usualSwap(categoryID: "study", insteadID: "free", count: 4)])
+    }
+}

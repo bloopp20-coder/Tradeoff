@@ -35,41 +35,55 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// App is open: show reminders as banners. Nudges are already on screen as the "do it now" card.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
-        async -> UNNotificationPresentationOptions {
-        if notification.request.content.categoryIdentifier == "CHECK_IN" { return [] }
-        return [.banner, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler:
+                                                @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler(notification.request.content.categoryIdentifier == "CHECK_IN" ? [] : [.banner, .sound])
     }
 
+    /// Uses the completion-handler form on purpose: with the `async` form, iOS finishes the callback on a
+    /// background thread and UIKit aborts the app (it must be the main thread). Here the work runs on the
+    /// main actor and the handler is called there, after it's done.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let content = response.notification.request.content
-        guard let id = (content.userInfo["taskID"] as? String).flatMap(UUID.init) else { return }
-        let isCheckIn = content.categoryIdentifier == "CHECK_IN"
+        let category = content.categoryIdentifier
+        let reviewDay = content.userInfo[EveningReview.dayKeyInfo] as? String
+        let taskID = (content.userInfo["taskID"] as? String).flatMap(UUID.init)
         let action = response.actionIdentifier
+        Task { @MainActor in
+            AppDelegate.handle(category: category, action: action, taskID: taskID, reviewDay: reviewDay)
+            completionHandler()
+        }
+    }
 
-        await MainActor.run {
-            let context = AppDelegate.container.mainContext
-            let descriptor = FetchDescriptor<TaskItem>(predicate: #Predicate { $0.id == id })
-            let item = try? context.fetch(descriptor).first
-            switch action {
-            case NotificationScheduler.doingItAction:
-                // "Start now", straight from the notification. The app doesn't even need to open.
-                if let item { CheckInService.start(item, in: context) }
-            case NotificationScheduler.snoozeAction:
-                if let item {
-                    CheckInService.snooze(item)
-                    NotificationScheduler.reschedule(in: context)
-                }
-            case NotificationScheduler.somethingElseAction:
-                AppState.shared.checkInSkipsQuestion = true
+    @MainActor
+    private static func handle(category: String, action: String, taskID: UUID?, reviewDay: String?) {
+        if category == EveningReview.category {
+            AppState.shared.reviewDayKey = reviewDay
+            return
+        }
+        guard let id = taskID else { return }
+        let context = AppDelegate.container.mainContext
+        let item = try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { $0.id == id })).first
+        switch action {
+        case NotificationScheduler.doingItAction:
+            // "Start now", straight from the notification. The app doesn't even need to open.
+            if let item { CheckInService.start(item, in: context) }
+        case NotificationScheduler.snoozeAction:
+            if let item {
+                CheckInService.snooze(item)
+                NotificationScheduler.reschedule(in: context)
+            }
+        case NotificationScheduler.somethingElseAction:
+            AppState.shared.checkInSkipsQuestion = true
+            AppState.shared.checkInTaskID = id
+        default:
+            // Tapping the nudge opens the app straight into "Did you start?".
+            if category == NotificationScheduler.checkInCategory {
+                AppState.shared.checkInSkipsQuestion = false
                 AppState.shared.checkInTaskID = id
-            default:
-                // Tapping the nudge opens the app straight into "Did you start?".
-                if isCheckIn {
-                    AppState.shared.checkInSkipsQuestion = false
-                    AppState.shared.checkInTaskID = id
-                }
             }
         }
     }

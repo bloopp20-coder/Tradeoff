@@ -17,6 +17,9 @@ final class AppState {
     /// The user already said they're doing something else (⇄ or the notification button): skip "Did you start?".
     var checkInSkipsQuestion = false
 
+    /// The day whose evening review is open.
+    var reviewDayKey: String?
+
     /// Bumped to bring the timeline tab to the front.
     var showTimeline = 0
 

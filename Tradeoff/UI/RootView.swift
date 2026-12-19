@@ -23,6 +23,11 @@ final class EditorRouter {
     var request: EditorRequest?
 }
 
+/// Which day the evening review is about.
+struct ReviewTarget: Identifiable {
+    let id: String
+}
+
 /// Which task the check-in sheet is about.
 struct CheckInTarget: Identifiable {
     let id: UUID
@@ -77,6 +82,9 @@ struct RootView: View {
         .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
             OnboardingView { onboarded = true }
         }
+        .sheet(item: reviewBinding) { target in
+            ReviewSheet(dayKey: target.id)
+        }
         .sheet(item: checkInBinding) { target in
             CheckInSheetLoader(id: target.id, asksFirst: !appState.checkInSkipsQuestion)
                 .presentationDetents([.large])
@@ -90,6 +98,7 @@ struct RootView: View {
             while !Task.isCancelled {
                 moveMissedTasks()
                 askAboutCurrentTask()
+                if scenePhase == .active { WidgetBridge.refreshLiveActivity(in: context) }
                 try? await Task.sleep(for: .seconds(30))
             }
         }
@@ -104,12 +113,23 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleReschedule()
         }
+        .onChange(of: appState.reviewDayKey) { _, key in
+            if key != nil { tab = .timeline }
+        }
         .onChange(of: appState.showTimeline) {
             tab = .timeline
             askAboutCurrentTask()
         }
         .onChange(of: router.request == nil) { _, closed in
             if closed { try? context.save() }
+        }
+    }
+
+    private var reviewBinding: Binding<ReviewTarget?> {
+        Binding {
+            appState.reviewDayKey.map(ReviewTarget.init)
+        } set: { newValue in
+            appState.reviewDayKey = newValue?.id
         }
     }
 
@@ -125,7 +145,8 @@ struct RootView: View {
     /// "Not yet" snoozes it for 10 minutes, then it asks again.
     private func askAboutCurrentTask() {
         let on = UserDefaults.standard.object(forKey: "checkInsOn") as? Bool ?? true
-        guard on, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil else { return }
+        guard on, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
+              appState.reviewDayKey == nil else { return }
         if let missed = CheckInService.missedTasks(in: context).first {
             appState.checkInSkipsQuestion = false
             appState.checkInTaskID = missed.id

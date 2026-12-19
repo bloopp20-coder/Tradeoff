@@ -128,6 +128,7 @@ enum CheckInService {
                                                                  to: DayKey.date(from: dayKey) ?? .now)!)
         let todayItems = items(on: dayKey, in: context)
         let snapshot = (todayItems + items(on: tomorrowKey, in: context)).map(TaskSnapshot.init)
+        let plannedStarts = Dictionary(uniqueKeysWithValues: todayItems.map { ($0.id.uuidString, $0.start) })
         var byID = Dictionary(uniqueKeysWithValues: todayItems.map { ($0.id.uuidString, $0) })
         var created: Set<UUID> = []
 
@@ -172,12 +173,55 @@ enum CheckInService {
         for entry in history {
             guard let item = byID[entry.blockID] else { continue }
             HistoryLog.record(entry.kind, item, summary: entry.summary, other: entry.other,
-                              batchID: record.id, in: context)
+                              batchID: record.id, plannedStart: plannedStarts[entry.blockID], in: context)
         }
         AppState.shared.lastCheckIn = record
         try? context.save()
         NotificationScheduler.reschedule(in: context)
         return record
+    }
+
+    /// Evening review: moves the chosen unfinished tasks into tomorrow's free time, from the morning on.
+    /// Returns the change (undoable) and the tasks that didn't fit.
+    static func moveToTomorrow(_ chosen: [TaskItem], from dayKey: String, in context: ModelContext)
+        -> (record: CheckInRecord?, unplaced: [TaskItem]) {
+        guard !chosen.isEmpty, let day = DayKey.date(from: dayKey),
+              let next = Calendar.current.date(byAdding: .day, value: 1, to: day) else { return (nil, chosen) }
+        // Make tomorrow's routine tasks (Wake up, …) first, so moved tasks fit around them.
+        RoutineApplier.ensureMaterialized(next, in: context)
+        let tomorrowItems = items(on: DayKey.key(for: next), in: context)
+        let tomorrow = Day(blocks: tomorrowItems.map(\.block), endOfDay: endOfDay)
+        let fit = Fitter.fit(chosen.map(\.block), into: tomorrow, window: morningStart(of: tomorrowItems)..<endOfDay)
+        let unplaced = chosen.filter { item in fit.unplaced.contains { $0.id == item.id.uuidString } }
+        guard !fit.placed.isEmpty else { return (nil, unplaced) }
+
+        let moving = Set(fit.placed.map(\.id))
+        let stay = items(on: dayKey, in: context).map(\.block).filter { !moving.contains($0.id) }
+        let summary = "Moved \(fit.placed.count) task\(fit.placed.count == 1 ? "" : "s") to tomorrow."
+        let history = fit.placed.map {
+            HistoryNote(kind: .replanned, blockID: $0.id, summary: "\($0.title) didn't happen. Moved to tomorrow.")
+        }
+        let record = commit(after: stay, tomorrow: fit.placed, dayKey: dayKey, summary: summary,
+                            postponed: moving, history: history, in: context) { _, _ in nil }
+        return (record, unplaced)
+    }
+
+    /// Where a day's free time starts: after a fixed morning task like Wake up, otherwise 8:00.
+    static func morningStart(of items: [TaskItem]) -> Int {
+        items.filter { $0.isHard && $0.start < 12 * 60 }.map(\.end).min() ?? 8 * 60
+    }
+
+    /// Puts some of one day's tasks at new times (from a pattern fix). Undoable like a check-in.
+    @discardableResult
+    static func rearrange(_ moved: [Block], on dayKey: String, summary: String, reason: String,
+                          in context: ModelContext) -> CheckInRecord? {
+        guard !moved.isEmpty else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues: moved.map { ($0.id, $0) })
+        let after = items(on: dayKey, in: context).map { byID[$0.id.uuidString] ?? $0.block }
+        return commit(after: after, tomorrow: [], dayKey: dayKey, summary: summary, postponed: [],
+                      in: context) { block, wasMoved in
+            wasMoved && byID[block.id] != nil ? "Moved to \(TimeFormat.time(block.start)): \(reason)" : nil
+        }
     }
 
     /// Today's tasks that Replan would move.

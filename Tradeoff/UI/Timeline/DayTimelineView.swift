@@ -23,6 +23,7 @@ struct DayTimelineView: View {
     @Environment(EditorRouter.self) private var router
     @AppStorage("endOfDay") private var endOfDay = 23 * 60
     @AppStorage("graceMinutes") private var grace = 10
+    @AppStorage(EveningReview.reviewedKey) private var reviewedDay = ""
     @Environment(\.modelContext) private var context
 
     init(date: Date, onPullDown: @escaping () -> Void = {}) {
@@ -57,6 +58,12 @@ struct DayTimelineView: View {
                         VStack(spacing: 0) {
                             if let now {
                                 if let current = nudgeTarget(now: now) { NowCard(item: current, now: now, grace: grace) }
+                                if reviewedDay != DayKey.key(for: date),
+                                   EveningReview.isDue(items, dayKey: DayKey.key(for: date), now: now) {
+                                    ReviewCard(missed: EveningReview.unfinished(items).count) {
+                                        AppState.shared.reviewDayKey = DayKey.key(for: date)
+                                    }
+                                }
                                 replanBar(now: now)
                             }
                             ForEach(entries(now: now)) { entry in

@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import SwapEngine
 import UserNotifications
 
@@ -15,6 +16,8 @@ struct SettingsScreen: View {
     @AppStorage(VoiceAnswer.askAloudKey) private var askAloud = true
     @AppStorage(NotificationScheduler.autoMoveKey) private var autoMove = true
     @AppStorage(WidgetBridge.liveActivityKey) private var liveActivity = true
+    @AppStorage(EveningReview.settingKey) private var eveningReview = true
+    @State private var hasSampleHistory = false
     @State private var calendarDenied = false
 
     var body: some View {
@@ -70,11 +73,19 @@ struct SettingsScreen: View {
                 }
 
                 Section {
+                    Toggle("Review my day at Wind down", isOn: $eveningReview)
+                } header: {
+                    Text("Evening review")
+                } footer: {
+                    Text("When Wind down starts, you get a notification and a card on the timeline: see what got done, and move what didn't happen to tomorrow in one tap.")
+                }
+
+                Section {
                     Toggle("Show the current task", isOn: $liveActivity)
                 } header: {
                     Text("Lock Screen")
                 } footer: {
-                    Text("While a task is on, the Lock Screen and Dynamic Island show it with a countdown. For the Home Screen, add the “Now & next” widget: touch and hold the Home Screen, tap Edit › Add Widget, and search Tradeoff.")
+                    Text("While a task is on, the Lock Screen and Dynamic Island show it with a countdown and Started / 10 more min buttons. Siri works too: say “I started in Tradeoff”, “Not yet in Tradeoff” or “What's next in Tradeoff”. To use the Action button, pick Controls › I started my task. For the Home Screen, add the “Now & next” widget: touch and hold the Home Screen, tap Edit › Add Widget, and search Tradeoff.")
                 }
 
                 Section {
@@ -118,6 +129,18 @@ struct SettingsScreen: View {
                     } label: {
                         Label("Create a test missed task", systemImage: "exclamationmark.bubble")
                     }
+                    Button {
+                        AppState.shared.reviewDayKey = DayKey.key(for: .now)
+                    } label: {
+                        Label("Open today's evening review", systemImage: "moon.stars")
+                    }
+                    Button {
+                        if hasSampleHistory { SampleHistory.remove(in: context) } else { SampleHistory.add(in: context) }
+                        hasSampleHistory = SampleHistory.exists(in: context)
+                    } label: {
+                        Label(hasSampleHistory ? "Remove sample history" : "Add sample history",
+                              systemImage: "chart.bar.doc.horizontal")
+                    }
                     NavigationLink {
                         SwapHarnessView()
                     } label: {
@@ -126,7 +149,7 @@ struct SettingsScreen: View {
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text("Adds \"Homework\" that started \(graceMinutes + 5) min ago and \"Gaming\" at 8:00 PM today, then shows its nudge card on the timeline.")
+                    Text("The test task adds \"Homework\" that started \(graceMinutes + 5) min ago and \"Gaming\" at 8:00 PM today. Sample history fills the last three weeks so you can see Patterns on the History tab; remove it again with the same button.")
                 }
 
                 Section {
@@ -137,7 +160,8 @@ struct SettingsScreen: View {
             }
             .navigationTitle("Settings")
             .task(id: scenePhase) { permission = await NotificationScheduler.authorizationStatus() }
-            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity]) { NotificationScheduler.reschedule(in: context) }
+            .task { hasSampleHistory = SampleHistory.exists(in: context) }
+            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity, eveningReview]) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: graceMinutes) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: showCalendar) { _, on in
                 Task {

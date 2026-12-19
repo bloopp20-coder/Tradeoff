@@ -7,6 +7,8 @@ struct HistoryScreen: View {
     @Query(sort: \HistoryEvent.date, order: .reverse) private var events: [HistoryEvent]
     @Query private var tasks: [TaskItem]
     @State private var weekOffset = 0
+    @State private var fixed: [String: String] = [:]
+    @Environment(\.modelContext) private var context
 
     private let calendar = Calendar.current
 
@@ -27,6 +29,7 @@ struct HistoryScreen: View {
                 VStack(alignment: .leading, spacing: 26) {
                     weekPicker
                     tiles
+                    patterns
                     categoryStats
                     swapsFor
                     timeline
@@ -36,6 +39,12 @@ struct HistoryScreen: View {
             }
             .background(Color.canvas)
             .navigationTitle("History")
+            // Pattern fixes plan around tomorrow's routine tasks, so make sure they exist.
+            .task {
+                if let tomorrow = calendar.date(byAdding: .day, value: 1, to: .now) {
+                    RoutineApplier.ensureMaterialized(tomorrow, in: context)
+                }
+            }
         }
     }
 
@@ -63,6 +72,66 @@ struct HistoryScreen: View {
     }
 
     // MARK: Headline numbers
+
+    // MARK: Patterns
+
+    /// What keeps happening over the last four weeks, with a one-tap fix where there's a clear one.
+    @ViewBuilder
+    private var patterns: some View {
+        let cards = Patterns.cards(events: events, tasks: tasks)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Patterns")
+                .font(.title3.weight(.semibold))
+            if cards.isEmpty {
+                Text("After a couple of weeks of check-ins, Tradeoff points out what keeps slipping and offers a fix.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            ForEach(cards) { card in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: card.icon)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.brand)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(card.title).font(.headline)
+                            Text(card.detail)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if let result = fixed[card.id] {
+                        Label(result, systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.brand)
+                            .padding(.leading, 40)
+                    } else if let fix = card.fix {
+                        Button {
+                            let result = withAnimation(.snappy) { fix.apply(context) }
+                            withAnimation(.snappy) { fixed[card.id] = result }
+                        } label: {
+                            Text(fix.label)
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(Color.brand, in: Capsule())
+                                .foregroundStyle(Color.onBrand)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.leading, 40)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+    }
 
     private var tiles: some View {
         let done = Set(weekEvents.filter { $0.kind.isHit }.compactMap(\.taskID)).count

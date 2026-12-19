@@ -1,6 +1,7 @@
 import Foundation
 import WidgetKit
 import ActivityKit
+import SwiftData
 
 /// Hands today's plan to the Home Screen widget and keeps the Live Activity in step with the block that's on now.
 /// Runs whenever the app saves or comes to the front. iOS doesn't let the app run in the background,
@@ -10,14 +11,7 @@ enum WidgetBridge {
     static let liveActivityKey = "liveActivityOn"
 
     static func publish(_ items: [TaskItem], now: Date = .now) {
-        let blocks = items.compactMap { item -> WidgetBlock? in
-            guard let day = DayKey.date(from: item.dayKey) else { return nil }
-            let start = day.addingTimeInterval(TimeInterval(item.start * 60))
-            return WidgetBlock(title: item.title, icon: item.icon, colorHex: item.color.hex,
-                               start: start, end: start.addingTimeInterval(TimeInterval(item.duration * 60)),
-                               started: item.status == .started, done: item.isDone)
-        }
-        .sorted { $0.start < $1.start }
+        let blocks = widgetBlocks(items)
 
         if let url = WidgetStore.fileURL, let data = try? JSONEncoder().encode(blocks) {
             try? data.write(to: url, options: .atomic)
@@ -36,14 +30,30 @@ enum WidgetBridge {
         }
     }
 
+    private static func widgetBlocks(_ items: [TaskItem]) -> [WidgetBlock] {
+        items.compactMap { item -> WidgetBlock? in
+            guard let day = DayKey.date(from: item.dayKey) else { return nil }
+            let start = day.addingTimeInterval(TimeInterval(item.start * 60))
+            return WidgetBlock(id: item.id.uuidString, title: item.title, icon: item.icon, colorHex: item.color.hex,
+                               start: start, end: start.addingTimeInterval(TimeInterval(item.duration * 60)),
+                               started: item.status == .started, done: item.isDone)
+        }
+        .sorted { $0.start < $1.start }
+    }
+
+    /// While the app is open: start the Live Activity when a new task begins, even if nothing was saved.
+    /// Doesn't touch the widget, which already has entries for every start and end.
+    static func refreshLiveActivity(in context: ModelContext, now: Date = .now) {
+        let key = DayKey.key(for: now)
+        let items = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { $0.dayKey == key }))) ?? []
+        updateLiveActivity(items: items, blocks: widgetBlocks(items), now: now)
+    }
+
     private static func updateLiveActivity(items: [TaskItem], blocks: [WidgetBlock], now: Date) {
         let on = UserDefaults.standard.object(forKey: liveActivityKey) as? Bool ?? true
         let running = Activity<TaskActivityAttributes>.activities
-        let current = items.first { item in
-            guard !item.isDone, let day = DayKey.date(from: item.dayKey) else { return false }
-            let start = day.addingTimeInterval(TimeInterval(item.start * 60))
-            return start <= now && now < start.addingTimeInterval(TimeInterval(item.duration * 60))
-        }
+        let currentID = blocks.current(at: now)?.id
+        let current = items.first { $0.id.uuidString == currentID }
 
         guard on, ActivityAuthorizationInfo().areActivitiesEnabled, let current,
               let day = DayKey.date(from: current.dayKey) else {
@@ -56,7 +66,8 @@ enum WidgetBridge {
         let next = blocks.first { $0.start >= end && !$0.done }
         let state = TaskActivityAttributes.ContentState(
             title: current.title, icon: current.icon, colorHex: current.color.hex, start: start, end: end,
-            started: current.status == .started, nextTitle: next?.title, nextStart: next?.start)
+            started: current.status == .started, nextTitle: next?.title, nextStart: next?.start,
+            remindAt: AppState.shared.snoozedUntil[current.id].flatMap { $0 > now ? $0 : nil })
         let content = ActivityContent(state: state, staleDate: end)
         let id = current.id.uuidString
 

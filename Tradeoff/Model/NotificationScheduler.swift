@@ -29,7 +29,9 @@ enum NotificationScheduler {
                                          icon: UNNotificationActionIcon(systemImageName: "arrow.left.arrow.right"))
         let checkIn = UNNotificationCategory(identifier: checkInCategory, actions: [start, snooze, other],
                                              intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn])
+        let review = UNNotificationCategory(identifier: EveningReview.category, actions: [],
+                                            intentIdentifiers: [], options: [])
+        center.setNotificationCategories([checkIn, review])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -89,6 +91,12 @@ enum NotificationScheduler {
                     let stamp = Int(fire.timeIntervalSince1970)
                     requests.append((fire, request("nudge-\(item.id)-\(stamp)", content, fire)))
                 }
+            }
+        }
+
+        for key in keys {
+            if let review = EveningReview.request(dayKey: key, items: items.filter { $0.dayKey == key }, now: now) {
+                requests.append(review)
             }
         }
 

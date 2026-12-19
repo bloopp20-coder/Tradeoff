@@ -6,6 +6,23 @@ struct TradeoffWidgetsBundle: WidgetBundle {
     var body: some Widget {
         TodayWidget()
         TaskLiveActivity()
+        if #available(iOS 18.0, *) {
+            StartTaskControl()
+        }
+    }
+}
+
+/// Control Center / Lock Screen / Action button: one press marks the task that's on now as started.
+@available(iOS 18.0, *)
+struct StartTaskControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "StartTaskControl") {
+            ControlWidgetButton(action: StartCurrentTaskIntent()) {
+                Label("I started", systemImage: "play.fill")
+            }
+        }
+        .displayName("I started my task")
+        .description("Marks the task that's on now as started.")
     }
 }
 

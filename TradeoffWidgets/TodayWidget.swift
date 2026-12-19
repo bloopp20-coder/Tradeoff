@@ -24,10 +24,10 @@ struct TodayProvider: TimelineProvider {
     func placeholder(in context: Context) -> TodayEntry {
         let now = Date.now
         return TodayEntry(date: now,
-                          current: WidgetBlock(title: "Homework", icon: "book.fill", colorHex: 0x6AAFAA,
+                          current: WidgetBlock(id: "", title: "Homework", icon: "book.fill", colorHex: 0x6AAFAA,
                                                start: now.addingTimeInterval(-900), end: now.addingTimeInterval(2700),
                                                started: true, done: false),
-                          upcoming: [WidgetBlock(title: "Gym", icon: "figure.run", colorHex: 0xEBA25E,
+                          upcoming: [WidgetBlock(id: "", title: "Gym", icon: "figure.run", colorHex: 0xEBA25E,
                                                  start: now.addingTimeInterval(3600), end: now.addingTimeInterval(7200),
                                                  started: false, done: false)])
     }
@@ -49,7 +49,7 @@ struct TodayProvider: TimelineProvider {
     }
 
     static func entry(at date: Date, blocks: [WidgetBlock]) -> TodayEntry {
-        let current = blocks.first { $0.start <= date && date < $0.end && !$0.done }
+        let current = blocks.current(at: date)
         let upcoming = blocks.filter { $0.start > date && !$0.done }.prefix(4)
         return TodayEntry(date: date, current: current, upcoming: Array(upcoming))
     }
@@ -75,7 +75,10 @@ struct TodayWidgetView: View {
 
     private var next: WidgetBlock? { entry.upcoming.first }
     /// The medium widget's right column: what comes after "Next".
-    private var later: [WidgetBlock] { Array(entry.upcoming.dropFirst().prefix(3)) }
+    private var later: [WidgetBlock] {
+        // With a current block, the small layout shows its button instead of "Next", so list next here too.
+        Array(entry.upcoming.dropFirst(entry.current == nil ? 1 : 0).prefix(3))
+    }
 
     // MARK: Small
 
@@ -97,8 +100,10 @@ struct TodayWidgetView: View {
                     .font(.headline)
             }
             Spacer(minLength: 0)
-            if let next {
-                Text("Next · \(next.start.formatted(date: .omitted, time: .shortened))")
+            if let current = entry.current, family == .systemSmall || family == .systemMedium {
+                widgetButton(for: current)
+            } else if let next {
+                Text("Next · \(when(next.start))")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Text(next.title)
@@ -119,7 +124,7 @@ struct TodayWidgetView: View {
         HStack(alignment: .top, spacing: 14) {
             small
             VStack(alignment: .leading, spacing: 8) {
-                Text("LATER")
+                Text(entry.current == nil ? "LATER" : "NEXT")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(Array(later.enumerated()), id: \.offset) { _, block in
@@ -127,7 +132,7 @@ struct TodayWidgetView: View {
                         Capsule().fill(Color(hex: block.colorHex)).frame(width: 4, height: 26)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(block.title).font(.caption.weight(.medium)).lineLimit(1)
-                            Text(block.start.formatted(date: .omitted, time: .shortened))
+                            Text(when(block.start))
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -155,7 +160,7 @@ struct TodayWidgetView: View {
                 Text("Free now").font(.headline)
             }
             if let next {
-                Text("Next: \(next.title) \(next.start.formatted(date: .omitted, time: .shortened))")
+                Text("Next: \(next.title) \(when(next.start))")
                     .font(.caption)
                     .lineLimit(1)
             }
@@ -168,11 +173,37 @@ struct TodayWidgetView: View {
             Label("\(current.title) until \(current.end.formatted(date: .omitted, time: .shortened))",
                   systemImage: current.icon)
         } else if let next {
-            Label("Next: \(next.title) \(next.start.formatted(date: .omitted, time: .shortened))",
+            Label("Next: \(next.title) \(when(next.start))",
                   systemImage: next.icon)
         } else {
             Label("Free", systemImage: "sun.max")
         }
+    }
+
+    /// "Started" while it hasn't begun, "Done" once it has. Runs in the app; the widget refreshes after.
+    private func widgetButton(for block: WidgetBlock) -> some View {
+        Group {
+            if block.started {
+                Button(intent: CompleteTaskIntent(taskID: block.id)) {
+                    Label("Done", systemImage: "checkmark")
+                }
+            } else {
+                Button(intent: StartTaskIntent(taskID: block.id)) {
+                    Label("Started", systemImage: "play.fill")
+                }
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .tint(Color(hex: block.colorHex))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "22:30", or "Tomorrow 7:00" once it's on the next day.
+    private func when(_ start: Date) -> String {
+        let time = start.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDate(start, inSameDayAs: entry.date) ? time : "Tomorrow \(time)"
     }
 
     private func icon(_ block: WidgetBlock, size: CGFloat) -> some View {

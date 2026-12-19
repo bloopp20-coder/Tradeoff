@@ -1,10 +1,10 @@
-// Keep in sync with Tradeoff/Model/WidgetShared.swift: the app and the widget extension
-// are separate programs, so each compiles its own copy of these types.
+// Compiled into both the app and the widget extension (the Shared folder belongs to both targets).
 import Foundation
 import ActivityKit
 
 /// One block, as the widget sees it.
 struct WidgetBlock: Codable, Hashable, Sendable {
+    var id: String
     var title: String
     var icon: String
     var colorHex: UInt32
@@ -34,7 +34,18 @@ struct TaskActivityAttributes: ActivityAttributes {
         var started: Bool
         var nextTitle: String?
         var nextStart: Date?
+        /// "Not yet" was pressed: when Tradeoff will ask again.
+        var remindAt: Date?
     }
 
     var taskID: String
+}
+
+extension Array where Element == WidgetBlock {
+    /// The block that's on at `date`. When tasks overlap, the one still waiting to be started wins
+    /// (it's the one that needs an answer), then the one that started last. Same rule as the app's Now card.
+    func current(at date: Date) -> WidgetBlock? {
+        filter { $0.start <= date && date < $0.end && !$0.done }
+            .min { ($0.started ? 1 : 0, -$0.start.timeIntervalSince1970) < ($1.started ? 1 : 0, -$1.start.timeIntervalSince1970) }
+    }
 }
