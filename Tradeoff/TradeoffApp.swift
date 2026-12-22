@@ -101,6 +101,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 NotificationScheduler.reschedule(in: context)
                 NotificationScheduler.confirm(message)
             }
+        case NotificationScheduler.startDriveAction:
+            if let item {
+                TravelService.startDrive(to: item)
+                try? context.save()
+            }
         case NotificationScheduler.somethingElseAction:
             AppState.shared.checkInSkipsQuestion = true
             AppState.shared.checkInListensAtOnce = false

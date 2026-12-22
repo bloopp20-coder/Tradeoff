@@ -125,6 +125,7 @@ struct RootView: View {
             NotificationScheduler.reschedule(in: context)
             if phase == .active {
                 HubSync.sync(in: context)   // full compare-and-repair on every return
+                TravelService.refresh(in: context)
                 moveMissedTasks()
                 askAboutCurrentTask()
             } else if phase == .background {
@@ -198,6 +199,7 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             HubSync.sync(in: context)   // push edits made in Tradeoff
+            TravelService.refresh(in: context)   // drive times for tasks with a place
             NotificationScheduler.reschedule(in: context)
             OverloadService.check(in: context, canAsk: canAskOverload)
         }

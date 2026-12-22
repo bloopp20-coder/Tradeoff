@@ -19,6 +19,8 @@ enum NotificationScheduler {
     static let snoozeAction = "SNOOZE"
     static let stopRemindingAction = "STOP_REMINDING"
     static let reminderCategory = "REMINDER"
+    static let leaveCategory = "LEAVE_BY"
+    static let startDriveAction = "START_DRIVE"
     static let autoMoveKey = "autoMoveMissed"
     /// Minutes after the grace period at which the nudges repeat if the task still hasn't started.
     static let nudgeSteps = [0, 15, 30]
@@ -40,7 +42,11 @@ enum NotificationScheduler {
                                               intentIdentifiers: [], options: [])
         let review = UNNotificationCategory(identifier: EveningReview.category, actions: [],
                                             intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, reminder, review])
+        let drive = UNNotificationAction(identifier: startDriveAction, title: "Start drive", options: [.foreground],
+                                         icon: UNNotificationActionIcon(systemImageName: "car.fill"))
+        let leave = UNNotificationCategory(identifier: leaveCategory, actions: [drive, stop],
+                                           intentIdentifiers: [], options: [])
+        center.setNotificationCategories([checkIn, reminder, review, leave])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -122,6 +128,26 @@ enum NotificationScheduler {
                     let line = offset == 0 ? "\(item.title). Starting now." : "\(item.title), in \(offset) minutes."
                     add("remind-\(item.id)-\(offset)", content, at: fire, for: item, level: level,
                         line: speaks ? line : nil, latest: end)
+                }
+            }
+
+            // Time to leave, for tasks with a place. Critical ones also get a heads-up 10 minutes earlier.
+            if remindersOn, level >= .normal, TravelService.isOn, let drive = TravelService.drive(for: item, now: now) {
+                for early in (level >= .critical ? [10, 0] : [0]) {
+                    let fire = drive.leaveAt.addingTimeInterval(TimeInterval(-early * 60))
+                    guard fire > now else { continue }
+                    let content = UNMutableNotificationContent()
+                    content.title = early == 0 ? "Leave for \(item.title) now" : "Leave for \(item.title) in 10 min"
+                    content.body = "\(drive.isEstimate ? "About" : "") \(drive.minutes) min drive · starts \(TimeFormat.time(item.start))"
+                        .trimmingCharacters(in: .whitespaces).capitalizedFirst
+                    content.categoryIdentifier = leaveCategory
+                    content.userInfo = [taskIDKey: item.id.uuidString]
+                    content.threadIdentifier = item.dayKey
+                    let line = early == 0 ? LeaveBy.line(title: item.title, driveMinutes: drive.minutes,
+                                                         isEstimate: drive.isEstimate)
+                                          : "\(item.title). Leave in 10 minutes."
+                    add("leave-\(item.id)-\(early)", content, at: fire, for: item, level: level,
+                        line: speaks ? line : nil, latest: start)
                 }
             }
 

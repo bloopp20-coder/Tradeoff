@@ -985,6 +985,10 @@ struct SyncTests {
         let a = SyncFingerprint.event(title: "Gym", start: start, end: start + 3600, userNotes: "legs")
         #expect(a == SyncFingerprint.event(title: "Gym ", start: start, end: start + 3600, userNotes: "legs\n"))
         #expect(a != SyncFingerprint.event(title: "Gym", start: start + 300, end: start + 3600, userNotes: "legs"))
+        // No location = the same fingerprint as before locations existed; adding one is a change.
+        #expect(a == SyncFingerprint.event(title: "Gym", start: start, end: start + 3600, userNotes: "legs", location: " "))
+        #expect(a != SyncFingerprint.event(title: "Gym", start: start, end: start + 3600, userNotes: "legs",
+                                           location: "Holmes Place, Tel Aviv"))
     }
 
     @Test func newerEditWinsUnlessProtected() {
@@ -1025,5 +1029,46 @@ struct SyncTests {
         // Late evening in New York is already the next day here.
         let late = try #require(ny.date(from: DateComponents(year: 2027, month: 7, day: 1, hour: 20)))
         #expect(WallClock.key(for: late, zoneID: "Asia/Jerusalem") == "2027-07-02")
+    }
+}
+
+@Suite("Leave-by")
+struct LeaveByTests {
+    @Test func leaveTimeIsStartMinusDriveAndBuffer() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let leave = LeaveBy.leaveAt(start: start, driveMinutes: 25, bufferMinutes: 10)
+        #expect(start.timeIntervalSince(leave) == 35 * 60)
+        #expect(LeaveBy.busyBefore(driveMinutes: 25, bufferMinutes: 10) == 35)
+        #expect(LeaveBy.busyBefore(driveMinutes: nil, bufferMinutes: 10) == 0)
+    }
+
+    @Test func learningMovesSlowlyAndIgnoresNonsense() {
+        // Drives take 30 min where MapKit says 20: the factor creeps up from 1.
+        var factor = 1.0
+        factor = LeaveBy.learn(factor: factor, estimate: 20, actual: 30)
+        #expect(abs(factor - (1 + 0.5 / 3)) < 0.0001)
+        for _ in 0..<10 { factor = LeaveBy.learn(factor: factor, estimate: 20, actual: 30) }
+        #expect(abs(factor - 1.5) < 0.02)
+        #expect(LeaveBy.driveMinutes(estimate: 20, learnedFactor: factor) == 30)
+        // A drive that stopped for an hour of shopping doesn't count.
+        #expect(LeaveBy.learn(factor: 1.2, estimate: 20, actual: 90) == 1.2)
+        #expect(LeaveBy.learn(factor: 1.2, estimate: 0, actual: 20) == 1.2)
+    }
+
+    @Test func spokenLineSaysWhenItsAnEstimate() {
+        #expect(LeaveBy.line(title: "Dentist", driveMinutes: 25, isEstimate: false)
+                == "Leave for Dentist now. About 25 minutes' drive.")
+        #expect(LeaveBy.line(title: "Dentist", driveMinutes: 25, isEstimate: true).contains("last estimate"))
+    }
+
+    @Test func havingToDriveRaisesTheLevelOneStep() {
+        let plain = ImportanceRules.evaluate(ImportanceSignals(title: "Haircut", categoryID: "other"))
+        let driving = ImportanceRules.evaluate(ImportanceSignals(title: "Haircut", categoryID: "other", hasLocation: true))
+        #expect(plain.level == .normal)
+        #expect(driving.level == .important && driving.reason == "you have to get there")
+        // Never past Important on its own.
+        let both = ImportanceRules.evaluate(ImportanceSignals(title: "Haircut", categoryID: "other", isFixed: true,
+                                                              hasLocation: true))
+        #expect(both.level == .important)
     }
 }

@@ -150,6 +150,8 @@ struct SettingsScreen: View {
                     Text("Sync your tasks with a Tradeoff calendar in Google.")
                 }
 
+                LeaveBySettings()
+
                 Section {
                     Toggle("Show Calendar events", isOn: $showCalendar)
                     if calendarDenied {

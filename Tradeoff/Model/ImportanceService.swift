@@ -24,7 +24,7 @@ enum ImportanceService {
 
     static func decide(title: String, categoryID: String, isFixed: Bool, dueDate: Date?, postponed: Int,
                        override: ImportanceLevel?, routineBlockID: UUID?, rules: [ReminderRule],
-                       now: Date = .now) -> Decision {
+                       hasPlace: Bool = false, now: Date = .now) -> Decision {
         if let override {
             return Decision(level: override, reason: "you chose “\(override.promise.lowercased())”", isAutomatic: false)
         }
@@ -39,7 +39,8 @@ enum ImportanceService {
 
         let hours = dueDate.map { $0.timeIntervalSince(now) / 3600 }
         let auto = ImportanceRules.evaluate(ImportanceSignals(title: title, categoryID: categoryID, isFixed: isFixed,
-                                                              hoursUntilDue: hours, timesPostponed: postponed))
+                                                              hoursUntilDue: hours, timesPostponed: postponed,
+                                                              hasLocation: hasPlace))
         // A wake-up or an exam isn't silenced by a rule about its whole category.
         if auto.level >= .critical {
             return Decision(level: auto.level, reason: auto.reason, isAutomatic: true)
@@ -59,7 +60,7 @@ enum ImportanceService {
     static func decide(for item: TaskItem, rules: [ReminderRule], now: Date = .now) -> Decision {
         decide(title: item.title, categoryID: item.categoryID, isFixed: item.isHard, dueDate: item.dueDate,
                postponed: item.postponeCount, override: item.importanceOverride, routineBlockID: item.routineBlockID,
-               rules: rules, now: now)
+               rules: rules, hasPlace: item.placeLatitude != nil, now: now)
     }
 
     /// Writes each task's level and reason, only where they changed (so saving doesn't loop).

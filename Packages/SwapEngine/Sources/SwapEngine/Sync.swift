@@ -68,9 +68,13 @@ public enum SyncFingerprint {
     }
 
     /// Both sides are compared on what they share: title, real start and end, and the user's notes.
-    public static func event(title: String, start: Date, end: Date, userNotes: String) -> String {
-        of([title.trimmingCharacters(in: .whitespaces), String(Int(start.timeIntervalSince1970)),
-            String(Int(end.timeIntervalSince1970)), userNotes.trimmingCharacters(in: .whitespacesAndNewlines)])
+    /// The location is only included when there is one, so events synced before locations existed keep their fingerprint.
+    public static func event(title: String, start: Date, end: Date, userNotes: String, location: String = "") -> String {
+        var parts = [title.trimmingCharacters(in: .whitespaces), String(Int(start.timeIntervalSince1970)),
+                     String(Int(end.timeIntervalSince1970)), userNotes.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let place = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !place.isEmpty { parts.append(place) }
+        return of(parts)
     }
 }
 

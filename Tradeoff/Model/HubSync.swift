@@ -343,13 +343,14 @@ enum HubSync {
 
     private static func localFingerprint(_ task: TaskItem) -> String {
         guard let start = task.startDate, let end = task.endDate else { return "" }
-        return SyncFingerprint.event(title: task.title, start: start, end: end, userNotes: task.notes)
+        return SyncFingerprint.event(title: task.title, start: start, end: end, userNotes: task.notes,
+                                     location: locationText(task))
     }
 
     private static func remoteFingerprint(_ event: EKEvent) -> String {
         guard let start = event.startDate, let end = event.endDate else { return "" }
         return SyncFingerprint.event(title: event.title ?? "", start: start, end: end,
-                                     userNotes: SyncNotes.parse(event.notes).userNotes)
+                                     userNotes: SyncNotes.parse(event.notes).userNotes, location: event.location ?? "")
     }
 
     private static func mirror(_ task: TaskItem) -> String { "\(task.level.rawValue)|\(task.isHard)" }
@@ -375,6 +376,14 @@ enum HubSync {
         event.startDate = start
         event.endDate = end
         event.timeZone = TimeZone(identifier: task.timeZoneID)
+        // A real address, so Google (and Waze, if you ever let it read this calendar) know where it is.
+        if let place = task.place {
+            let structured = EKStructuredLocation(title: place.calendarText)
+            structured.geoLocation = CLLocation(latitude: place.latitude, longitude: place.longitude)
+            event.structuredLocation = structured
+        } else {
+            event.location = task.placeAddress
+        }
         event.notes = SyncNotes.compose(userNotes: task.notes, id: task.id, level: task.level, fixed: task.isHard)
         try? store.save(event, span: .thisEvent, commit: false)
     }
@@ -398,8 +407,34 @@ enum HubSync {
         task.timeZoneID = AppClock.zoneID
         task.notes = parsed.userNotes
         if let fixed = parsed.fixed, fixed != task.isHard { task.isHard = fixed }
+        pullLocation(event, into: task)
         if task.routineID != nil { task.isCustomized = true }
         task.log("Updated from Google Calendar.")
+    }
+
+    /// What the calendar's location says for a task: its place, or text still waiting to be found on the map.
+    private static func locationText(_ task: TaskItem) -> String {
+        task.place?.calendarText ?? task.placeAddress ?? ""
+    }
+
+    /// The event's location, if it changed: coordinates when the calendar has them, otherwise text that
+    /// `TravelService` looks up on the map.
+    private static func pullLocation(_ event: EKEvent, into task: TaskItem) {
+        let text = (event.location ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != locationText(task) else { return }
+        if text.isEmpty {
+            task.place = nil
+            task.placeAddress = nil
+        } else if let geo = event.structuredLocation?.geoLocation {
+            let title = event.structuredLocation?.title ?? text
+            let name = title.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces) ?? title
+            let address = title.count > name.count ? String(title.dropFirst(name.count + 1)).trimmingCharacters(in: .whitespaces) : ""
+            task.place = Place(name: name, address: address, latitude: geo.coordinate.latitude,
+                               longitude: geo.coordinate.longitude)
+        } else {
+            task.place = nil
+            task.placeAddress = text
+        }
     }
 
     /// A new event from the calendar becomes a task. A level in its block (from the Gmail task) is a starting point.
@@ -432,16 +467,20 @@ extension HubSync {
 
     /// Asks iOS for a background sync in about an hour. iOS decides when (or whether) it actually runs.
     static func scheduleBackgroundSync() {
-        guard isLinked else { return }
+        guard isLinked || TravelService.isOn else { return }
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 
     /// The background run: sync, then refresh reminders so moved events ring at their new time.
-    static func backgroundSync() {
+    static func backgroundSync() async {
         let context = AppDelegate.container.mainContext
         sync(in: context)
+        // Fresh drive times, so a leave-by alert moves earlier if the drive got longer.
+        await withCheckedContinuation { continuation in
+            TravelService.refresh(in: context) { continuation.resume() }
+        }
         NotificationScheduler.reschedule(in: context)
         scheduleBackgroundSync()
     }
@@ -455,8 +494,12 @@ struct SyncTradeoffIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard HubSync.isLinked else { return .result(dialog: "Tradeoff isn't linked to a calendar yet.") }
-        let summary = HubSync.sync(in: AppDelegate.container.mainContext)
-        NotificationScheduler.reschedule(in: AppDelegate.container.mainContext)
+        let context = AppDelegate.container.mainContext
+        let summary = HubSync.sync(in: context)
+        await withCheckedContinuation { continuation in
+            TravelService.refresh(in: context) { continuation.resume() }
+        }
+        NotificationScheduler.reschedule(in: context)
         let count = summary.pushed + summary.pulled + summary.created + summary.imported
         return .result(dialog: count == 0 ? "Already in sync." : "Synced \(count) change\(count == 1 ? "" : "s").")
     }

@@ -76,9 +76,12 @@ public struct ImportanceSignals: Sendable {
     /// Hours until the due date (negative = overdue). Nil when there's no due date.
     public var hoursUntilDue: Double?
     public var timesPostponed: Int
+    /// It has a place you have to get to.
+    public var hasLocation: Bool
 
     public init(title: String, categoryID: String, isFixed: Bool = false, hasOtherPeople: Bool = false,
-                hoursUntilDue: Double? = nil, timesPostponed: Int = 0) {
+                hoursUntilDue: Double? = nil, timesPostponed: Int = 0, hasLocation: Bool = false) {
+        self.hasLocation = hasLocation
         self.title = title
         self.categoryID = categoryID
         self.isFixed = isFixed
@@ -137,6 +140,7 @@ public enum ImportanceRules {
         if importantCategories.contains(s.categoryID) { raises.append("it's a \(s.categoryID == "class" ? "class" : "work block")") }
         if s.hasOtherPeople { raises.append("other people are involved") }
         if s.isFixed { raises.append("it's at a fixed time") }
+        if s.hasLocation { raises.append("you have to get there") }
         if let hours = s.hoursUntilDue, hours <= 24 { raises.append(hours < 0 ? "it's overdue" : "it's due within a day") }
         if s.timesPostponed >= 3 { raises.append("it slipped \(s.timesPostponed) times") }
 

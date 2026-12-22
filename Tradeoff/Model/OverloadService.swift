@@ -31,16 +31,30 @@ enum OverloadService {
             return (item.id.uuidString, max(0, days))
         })
         let input = OverloadAdvisor.Input(
-            today: Day(blocks: today.map(\.block), endOfDay: endOfDay),
+            today: Day(blocks: today.map(busy), endOfDay: endOfDay),
             now: TimeFormat.minuteOfDay(now),
             breakMinutes: UserDefaults.standard.object(forKey: breakKey) as? Int ?? 10,
-            protectedIDs: Set(all.filter { $0.level >= .critical || $0.calendarEventID != nil }.map(\.id.uuidString)),
-            laterDays: later.map { Day(blocks: $0.map(\.block), endOfDay: endOfDay) },
+            // Places you drive to keep their time: their block includes the drive, so it can't be shortened or moved here.
+            protectedIDs: Set(all.filter { $0.level >= .critical || $0.calendarEventID != nil || $0.placeLatitude != nil }
+                .map(\.id.uuidString)),
+            laterDays: later.map { Day(blocks: $0.map(busy), endOfDay: endOfDay) },
             timesMoved: Dictionary(uniqueKeysWithValues: today.map { ($0.id.uuidString, $0.postponeCount) }),
             dueInDays: dueDays,
             preference: UserDefaults.standard.dictionary(forKey: preferenceKey) as? [String: Int] ?? [:])
         guard let report = OverloadAdvisor.check(input) else { return nil }
         return (report, Dictionary(uniqueKeysWithValues: today.map { ($0.id.uuidString, $0) }))
+    }
+
+    /// The task as the day sees it: the drive there (plus the buffer) counts as busy too.
+    private static func busy(_ item: TaskItem) -> Block {
+        var block = item.block
+        let before = LeaveBy.busyBefore(driveMinutes: TravelService.drive(for: item)?.minutes,
+                                        bufferMinutes: TravelService.bufferMinutes)
+        guard before > 0 else { return block }
+        let start = max(0, block.start - before)
+        block.duration += block.start - start
+        block.start = start
+        return block
     }
 
     /// Call after changes and from the app's 30-second loop. Opens the sheet when it's time to ask.

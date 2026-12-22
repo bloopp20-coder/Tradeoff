@@ -9,6 +9,19 @@ struct Subtask: Codable, Hashable, Identifiable {
     var isDone = false
 }
 
+/// Somewhere you have to get to: a name, the full street address and its coordinates.
+struct Place: Codable, Hashable {
+    var name: String
+    var address: String
+    var latitude: Double
+    var longitude: Double
+
+    /// For learning drive times per place: about 100 m precision, so the same place matches.
+    var key: String { String(format: "%.3f,%.3f", latitude, longitude) }
+    /// What the calendar shows (and Google and Waze read).
+    var calendarText: String { address.isEmpty || address == name ? name : "\(name), \(address)" }
+}
+
 /// The editable fields of a task. Used by the editor, and stored as-is inside routines.
 struct TaskDraft: Codable, Hashable, Identifiable {
     var id = UUID()
@@ -29,6 +42,8 @@ struct TaskDraft: Codable, Hashable, Identifiable {
     var autoPriority = true
     /// Your choice of reminder level. Nil = Tradeoff decides (see `ImportanceService`).
     var importanceOverride: ImportanceLevel?
+    /// Where it is. Gives a leave-by alert and a Start drive button.
+    var place: Place?
 
     var end: Minute { start + duration }
     var color: TaskColor { TaskColor(rawValue: colorName) ?? .coral }
@@ -37,7 +52,8 @@ struct TaskDraft: Codable, Hashable, Identifiable {
          colorName: String = TaskColor.coral.rawValue, start: Minute = 9 * 60, duration: Minute = 30,
          categoryID: String = "other", isHard: Bool = false, priority: Int = 5, notes: String = "",
          subtasks: [Subtask] = [], alerts: [Int] = [5, 0], dueDate: Date? = nil, autoPriority: Bool = true,
-         importanceOverride: ImportanceLevel? = nil) {
+         importanceOverride: ImportanceLevel? = nil, place: Place? = nil) {
+        self.place = place
         self.id = id; self.title = title; self.icon = icon; self.colorName = colorName
         self.start = start; self.duration = duration; self.categoryID = categoryID; self.isHard = isHard
         self.priority = priority; self.notes = notes; self.subtasks = subtasks; self.alerts = alerts
@@ -62,6 +78,7 @@ struct TaskDraft: Codable, Hashable, Identifiable {
         dueDate = try c.decodeIfPresent(Date.self, forKey: .dueDate)
         autoPriority = try c.decodeIfPresent(Bool.self, forKey: .autoPriority) ?? true
         importanceOverride = try c.decodeIfPresent(ImportanceLevel.self, forKey: .importanceOverride)
+        place = try c.decodeIfPresent(Place.self, forKey: .place)
     }
 }
 
@@ -109,6 +126,16 @@ final class TaskItem {
     var hasAttendees: Bool = false
     /// When this task was last saved, for "the newer edit wins" against the calendar.
     var modifiedAt: Date = Date()
+    /// Where it is (see `place`).
+    var placeName: String?
+    var placeAddress: String?
+    var placeLatitude: Double?
+    var placeLongitude: Double?
+    /// MapKit's drive estimate in minutes, before what Tradeoff learned about the place, and when it was made.
+    var driveEstimate: Int?
+    var driveEstimatedAt: Date?
+    /// Set when you tap Start drive, to learn how long the drive really took.
+    var driveStartedAt: Date?
 
     init(dayKey: String, draft: TaskDraft, routineID: UUID? = nil) {
         self.dayKey = dayKey
@@ -126,6 +153,20 @@ final class TaskItem {
     var endDate: Date? { startDate?.addingTimeInterval(TimeInterval(duration * 60)) }
 
     var level: ImportanceLevel { ImportanceLevel(rawValue: levelRaw) ?? .normal }
+
+    var place: Place? {
+        get {
+            guard let placeName, let placeLatitude, let placeLongitude else { return nil }
+            return Place(name: placeName, address: placeAddress ?? "", latitude: placeLatitude, longitude: placeLongitude)
+        }
+        set {
+            if newValue?.key != place?.key { driveEstimate = nil; driveEstimatedAt = nil }
+            placeName = newValue?.name
+            placeAddress = newValue?.address
+            placeLatitude = newValue?.latitude
+            placeLongitude = newValue?.longitude
+        }
+    }
     var importanceOverride: ImportanceLevel? {
         get { importanceOverrideRaw.flatMap(ImportanceLevel.init(rawValue:)) }
         set { importanceOverrideRaw = newValue?.rawValue }
@@ -147,7 +188,7 @@ final class TaskItem {
         TaskDraft(id: routineBlockID ?? id, title: title, icon: icon, colorName: colorName, start: start,
                   duration: duration, categoryID: categoryID, isHard: isHard, priority: priority, notes: notes,
                   subtasks: subtasks, alerts: reminderOffsets, dueDate: dueDate, autoPriority: autoPriority,
-                  importanceOverride: importanceOverride)
+                  importanceOverride: importanceOverride, place: place)
     }
 
     func apply(_ draft: TaskDraft) {
@@ -165,6 +206,7 @@ final class TaskItem {
         dueDate = draft.dueDate
         autoPriority = draft.autoPriority
         importanceOverride = draft.importanceOverride
+        place = draft.place
     }
 
     /// Priority the swap engine uses: what you set, raised when the task keeps slipping

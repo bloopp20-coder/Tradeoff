@@ -57,6 +57,7 @@ struct TaskEditorSheet: View {
     @State private var suggestError: String?
     @State private var fixedTouched = false
     @State private var fixedSuggested = false
+    @State private var showPlaces = false
     @Query private var rules: [ReminderRule]
     @AppStorage(AlarmScheduler.settingKey) private var alarmsOn = false
 
@@ -92,6 +93,7 @@ struct TaskEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     whenCard
+                    placeCard
                     notesCard
                     categorySection
                     colorSection
@@ -111,6 +113,9 @@ struct TaskEditorSheet: View {
         .sheet(isPresented: $showIcons) {
             IconPicker(selection: $draft.icon, tint: tint) { iconTouched = true }
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showPlaces) {
+            PlaceSearchSheet { draft.place = $0 }
         }
         .onAppear { if isNew { focus = .title } }
         .animation(.snappy, value: showTimeWheel)
@@ -223,7 +228,8 @@ struct TaskEditorSheet: View {
     private var decision: ImportanceService.Decision {
         ImportanceService.decide(title: draft.title, categoryID: draft.categoryID, isFixed: draft.isHard,
                                  dueDate: draft.dueDate, postponed: postponeCount, override: draft.importanceOverride,
-                                 routineBlockID: (isRoutineTask || !showsDate) ? draft.id : nil, rules: rules)
+                                 routineBlockID: (isRoutineTask || !showsDate) ? draft.id : nil, rules: rules,
+                                 hasPlace: draft.place != nil)
     }
 
     private var reminderRow: some View {
@@ -279,6 +285,46 @@ struct TaskEditorSheet: View {
     }
 
     // MARK: Subtasks + notes (one card: a checklist above a note)
+
+    // MARK: Location
+
+    private var placeCard: some View {
+        card {
+            HStack(spacing: 12) {
+                Button { showPlaces = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "mappin.and.ellipse").foregroundStyle(.secondary).frame(width: 24)
+                        if let place = draft.place {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(place.name).foregroundStyle(.primary)
+                                if !place.address.isEmpty {
+                                    Text(place.address).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                        } else {
+                            Text("Add location").foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if draft.place != nil {
+                    Button { draft.place = nil } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove location")
+                }
+            }
+            .padding(14)
+            if draft.place != nil && showsDate {
+                Text("You'll get a “time to leave” alert based on the drive, plus \(TravelService.bufferMinutes) min to spare.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.bottom, 12)
+            }
+        }
+    }
 
     private var notesCard: some View {
         card {
