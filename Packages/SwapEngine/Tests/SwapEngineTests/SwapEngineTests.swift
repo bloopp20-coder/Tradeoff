@@ -980,6 +980,37 @@ struct SyncTests {
         #expect(SyncNotes.parse(nil).userNotes.isEmpty)
     }
 
+    @Test func gmailLinesSurviveARewrite() {
+        let fromTask = """
+            Meeting with Dana about the project.
+
+            — tradeoff —
+            v: 1
+            source: gmail
+            thread: 18c2f
+            message: 18c30
+            from: Dana Levi <dana@example.com>
+            importance-hint: meeting
+            pending: move to 2027-01-12 15:00 (from 18c31)
+            """
+        let parsed = SyncNotes.parse(fromTask)
+        #expect(parsed.value("source") == "gmail" && parsed.value("thread") == "18c2f")
+        #expect(parsed.value("from") == "Dana Levi <dana@example.com>")
+        #expect(parsed.pending == ["move to 2027-01-12 15:00 (from 18c31)"])
+        #expect(parsed.hintedLevel == .important)
+        // Tradeoff adds its id and level, and every line the task wrote is still there.
+        let rewritten = SyncNotes.compose(userNotes: parsed.userNotes, id: id, level: .important, fixed: false,
+                                          extra: parsed.extra)
+        let again = SyncNotes.parse(rewritten)
+        #expect(again.extra == parsed.extra && again.id == id && again.userNotes == parsed.userNotes)
+    }
+
+    @Test func hintsNeverMakeAnAlarm() {
+        #expect(SyncNotes.parse("— tradeoff —\nimportance-hint: test").hintedLevel == .critical)
+        #expect(SyncNotes.parse("— tradeoff —\nimportance-hint: social").hintedLevel == nil)
+        #expect(SyncNotes.parse("— tradeoff —\nimportance-hint: alarm").hintedLevel == nil)
+    }
+
     @Test func fingerprintsSeeRealChangesOnly() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let a = SyncFingerprint.event(title: "Gym", start: start, end: start + 3600, userNotes: "legs")

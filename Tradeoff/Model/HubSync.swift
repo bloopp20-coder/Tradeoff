@@ -25,11 +25,17 @@ final class SyncLink {
 
 /// Something sync won't do without a yes: deleting, overwriting a Fixed or Critical edit, or merging.
 struct SyncReview: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable { case conflict, deleteInCalendar, deleteInTradeoff, duplicate }
+    enum Kind: String, Codable {
+        case conflict, deleteInCalendar, deleteInTradeoff, duplicate
+        /// From the Gmail task: an event with no clear time, a move it wasn't allowed to make, a possible cancellation.
+        case needsTime, pendingMove, pendingCancel
+    }
     var kind: Kind
     var taskID: UUID?
     var eventKey: String?
     var title: String
+    /// The `pending:` text, or the email's quote for "needs a time". Quoted text from an email: never acted on.
+    var detail: String?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -38,6 +44,9 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case .deleteInCalendar: "\(title) was deleted in Tradeoff. Delete it from Google Calendar too?"
         case .deleteInTradeoff: "\(title) was deleted in Google Calendar. Remove it from Tradeoff too?"
         case .duplicate: "\(title) is in both, at about the same time. Are they the same event?"
+        case .needsTime: "An email mentions \(title), but no clear time. When is it?"
+        case .pendingMove: "An email asks to move \(title)\(HubSync.moveTarget(detail).map { " to \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). Move it?"
+        case .pendingCancel: "An email suggests \(title) is cancelled. Delete it?"
         }
     }
 }
@@ -132,9 +141,18 @@ enum HubSync {
         let cal = AppClock.calendar
         let windowStart = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: now)) ?? now
         let windowEnd = cal.date(byAdding: .day, value: 15, to: cal.startOfDay(for: now)) ?? now
-        let events = store.events(matching: store.predicateForEvents(withStart: windowStart, end: windowEnd,
-                                                                     calendars: [calendar]))
-            .filter { !$0.isAllDay }
+        let fetched = store.events(matching: store.predicateForEvents(withStart: windowStart, end: windowEnd,
+                                                                      calendars: [calendar]))
+        let events = fetched.filter { !$0.isAllDay }
+        // "Needs a time: …" cards from the Gmail task are all-day placeholders: ask for the time, don't import them.
+        for event in fetched where event.isAllDay {
+            let parsed = SyncNotes.parse(event.notes)
+            guard parsed.pending.contains(where: { $0.lowercased().hasPrefix("needs time") }) else { continue }
+            let title = (event.title ?? "an event").replacingOccurrences(of: "Needs a time: ", with: "")
+            let quote = parsed.userNotes.split(whereSeparator: \.isNewline).last
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”' ")) }
+            ask(SyncReview(kind: .needsTime, taskID: nil, eventKey: key(of: event), title: title, detail: quote))
+        }
         var eventsByKey = Dictionary(events.map { (key(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
 
         let links = (try? context.fetch(FetchDescriptor<SyncLink>())) ?? []
@@ -165,6 +183,7 @@ enum HubSync {
                 }
             case (let task?, let event?):
                 if reconcile(task, event, link, summary: &summary) { changed = true }
+                askAboutPending(task, event, eventKey: link.eventKey)
             }
         }
 
@@ -304,9 +323,55 @@ enum HubSync {
                 list.append("\(id.uuidString)|\(key)")
                 UserDefaults.standard.set(list, forKey: notDuplicatesKey)
             }
+        case (.pendingMove, .yes):
+            if let task, let event, let link, let target = moveTarget(review.detail) {
+                let minute = WallClock.minute(of: target, zoneID: AppClock.zoneID)
+                task.dayKey = WallClock.key(for: target, zoneID: AppClock.zoneID)
+                task.start = minute
+                task.duration = min(task.duration, 24 * 60 - minute)
+                task.log("Moved to \(TimeFormat.time(minute)), as an email asked and you agreed.")
+                clearPending(review.detail ?? "", on: event)
+                write(task, to: event)
+                record(link, task: task, event: event)
+            }
+        case (.pendingMove, .no):
+            if let event { clearPending(review.detail ?? "", on: event); try? store.save(event, span: .thisEvent, commit: false) }
+        case (.pendingCancel, .yes):
+            if let event { try? store.remove(event, span: .thisEvent, commit: false) }
+            task.map(context.delete)
+            link.map(context.delete)
+        case (.pendingCancel, .no):
+            let clean = { (title: String) in title.replacingOccurrences(of: "Cancelled? ", with: "") }
+            if let task { task.title = clean(task.title) }
+            if let event, let task, let link {
+                clearPending(review.detail ?? "", on: event)
+                write(task, to: event)
+                record(link, task: task, event: event)
+            }
+        case (.needsTime, _):
+            break   // answered with a time: see `setTime`
         }
         try? store.commit()
         try? context.save()
+        sync(in: context)
+    }
+
+    /// "When is it?" answered: the placeholder becomes a real event at that time, and comes into Tradeoff.
+    static func setTime(_ review: SyncReview, start: Date, minutes: Int = 60, in context: ModelContext) {
+        reviews.removeAll { $0 == review }
+        guard let key = review.eventKey, let calendar = linkedCalendar, let event = lookUp(key, in: calendar)
+                ?? store.events(matching: store.predicateForEvents(withStart: start.addingTimeInterval(-86_400 * 60),
+                                                                    end: start.addingTimeInterval(86_400 * 60),
+                                                                    calendars: [calendar]))
+                    .first(where: { $0.calendarItemIdentifier == key.split(separator: "|").first.map(String.init) })
+        else { return }
+        clearPending("needs time", on: event)
+        event.title = review.title
+        event.isAllDay = false
+        event.startDate = start
+        event.endDate = start.addingTimeInterval(Double(minutes) * 60)
+        event.timeZone = TimeZone(identifier: AppClock.zoneID)
+        try? store.save(event, span: .thisEvent, commit: true)
         sync(in: context)
     }
 
@@ -384,15 +449,67 @@ enum HubSync {
         } else {
             event.location = task.placeAddress
         }
-        event.notes = SyncNotes.compose(userNotes: task.notes, id: task.id, level: task.level, fixed: task.isHard)
+        event.notes = SyncNotes.compose(userNotes: task.notes, id: task.id, level: task.level, fixed: task.isHard,
+                                        extra: extraLines(for: event))
         try? store.save(event, span: .thisEvent, commit: false)
     }
 
     /// Only the notes block (level or Fixed changed, or a new id for an imported event).
     private static func writeBlock(_ task: TaskItem, to event: EKEvent) {
         let user = SyncNotes.parse(event.notes).userNotes
-        event.notes = SyncNotes.compose(userNotes: user, id: task.id, level: task.level, fixed: task.isHard)
+        event.notes = SyncNotes.compose(userNotes: user, id: task.id, level: task.level, fixed: task.isHard,
+                                        extra: extraLines(for: event))
         try? store.save(event, span: .thisEvent, commit: false)
+    }
+
+    /// The lines other tools wrote into the block, kept as they are. When Tradeoff takes over an event the Gmail task
+    /// added, it removes that event's calendar alerts (Tradeoff reminds you itself) and notes "alerts: tradeoff",
+    /// so the task doesn't add them back. One reminder, not two.
+    private static func extraLines(for event: EKEvent) -> [String] {
+        var extra = SyncNotes.parse(event.notes).extra
+        let fromTask = extra.contains { $0.lowercased().hasPrefix("added-by:") }
+        if fromTask && !extra.contains(where: { $0.lowercased() == "alerts: tradeoff" }) {
+            event.alarms = nil
+            extra.append("alerts: tradeoff")
+        }
+        return extra
+    }
+
+    /// Removes one `pending:` line from an event's block, once you've answered it.
+    private static func clearPending(_ text: String, on event: EKEvent) {
+        let parsed = SyncNotes.parse(event.notes)
+        guard let id = parsed.id else {
+            // Not ours yet (a "needs a time" card): rewrite without the line, keeping everything else.
+            let lines = (event.notes ?? "").components(separatedBy: "\n")
+                .filter { $0.trimmingCharacters(in: .whitespaces).lowercased() != "pending: \(text)".lowercased() }
+            event.notes = lines.joined(separator: "\n")
+            return
+        }
+        let extra = parsed.extra.filter { $0.trimmingCharacters(in: .whitespaces).lowercased() != "pending: \(text)".lowercased() }
+        event.notes = SyncNotes.compose(userNotes: parsed.userNotes, id: id, level: parsed.level ?? .normal,
+                                        fixed: parsed.fixed ?? false, extra: extra)
+    }
+
+    /// `pending:` lines the Gmail task left: moves it wasn't allowed to make and possible cancellations.
+    private static func askAboutPending(_ task: TaskItem, _ event: EKEvent, eventKey: String) {
+        for line in SyncNotes.parse(event.notes).pending {
+            let lower = line.lowercased()
+            let kind: SyncReview.Kind? = lower.hasPrefix("move to") ? .pendingMove : lower.hasPrefix("cancel") ? .pendingCancel : nil
+            guard let kind else { continue }
+            let title = task.title.replacingOccurrences(of: "Cancelled? ", with: "")
+            ask(SyncReview(kind: kind, taskID: task.id, eventKey: eventKey, title: title, detail: line))
+        }
+    }
+
+    /// "move to 2027-01-12 15:00 (from 18c31)" → that moment, in your zone.
+    nonisolated static func moveTarget(_ text: String?) -> Date? {
+        guard let text, let range = text.range(of: #"\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}"#, options: .regularExpression)
+        else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: AppClock.zoneID)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: text[range].replacingOccurrences(of: "T", with: " "))
     }
 
     /// Calendar → Tradeoff. Level stays Tradeoff's; Fixed follows the block if someone changed it there.
@@ -502,5 +619,43 @@ struct SyncTradeoffIntent: AppIntent {
         NotificationScheduler.reschedule(in: context)
         let count = summary.pushed + summary.pulled + summary.created + summary.imported
         return .result(dialog: count == 0 ? "Already in sync." : "Synced \(count) change\(count == 1 ? "" : "s").")
+    }
+}
+
+// MARK: - Developer: events shaped like the Gmail task's
+
+extension HubSync {
+    /// Writes three events into the linked calendar exactly as the Gmail task would: a clear one, one with no time,
+    /// and a cancellation of the clear one's twin. For testing without waiting for real mail.
+    static func addSampleGmailEvents() {
+        guard let calendar = linkedCalendar else { return }
+        let cal = AppClock.calendar
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: .now)) ?? .now
+        func block(_ thread: String, _ hint: String, _ extra: [String] = []) -> String {
+            (["— tradeoff —", "v: 1", "source: gmail", "thread: \(thread)", "message: \(thread)-m1",
+              "from: Dana Levi <dana@example.com>", "conversation: Project sync", "importance-hint: \(hint)",
+              "added-by: claude-task", "added-at: \(ISO8601DateFormatter().string(from: .now))"] + extra)
+                .joined(separator: "\n")
+        }
+        func event(_ title: String, start: Date, minutes: Int, allDay: Bool = false, notes: String) {
+            let event = EKEvent(eventStore: store)
+            event.calendar = calendar
+            event.title = title
+            event.isAllDay = allDay
+            event.startDate = start
+            event.endDate = start.addingTimeInterval(Double(minutes) * 60)
+            event.notes = notes
+            event.addAlarm(EKAlarm(relativeOffset: -30 * 60))
+            event.addAlarm(EKAlarm(relativeOffset: -10 * 60))
+            try? store.save(event, span: .thisEvent, commit: false)
+        }
+        event("Project sync with Dana", start: tomorrow.addingTimeInterval(11 * 3600), minutes: 60,
+              notes: "Dana wants to go over the timeline.\n\n" + block("sample-a", "meeting"))
+        event("Needs a time: Coffee with Noa", start: cal.startOfDay(for: .now), minutes: 24 * 60, allDay: true,
+              notes: "Noa suggests coffee next week.\n\"let's grab coffee sometime next week\"\n\n"
+                + block("sample-b", "social", ["pending: needs time"]))
+        event("Cancelled? Guitar lesson", start: tomorrow.addingTimeInterval(17 * 3600), minutes: 45,
+              notes: "Teacher is sick.\n\n" + block("sample-c", "appointment", ["pending: cancel (from sample-c-m2)"]))
+        try? store.commit()
     }
 }

@@ -210,6 +210,14 @@ struct SettingsScreen: View {
                     } label: {
                         Label("Swap engine test bench", systemImage: "hammer.fill")
                     }
+                    if HubSync.isLinked {
+                        Button {
+                            HubSync.addSampleGmailEvents()
+                            HubSync.sync(in: context)
+                        } label: {
+                            Label("Add sample Gmail events", systemImage: "envelope.badge")
+                        }
+                    }
                 } header: {
                     Text("Developer")
                 } footer: {

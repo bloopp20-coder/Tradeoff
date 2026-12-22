@@ -35,7 +35,14 @@ struct ConnectionsScreen: View {
 
                 if !reviews.isEmpty {
                     Section("Waiting for you") {
-                        ForEach(reviews) { review in ReviewRow(review: review) { answer in resolve(review, answer) } }
+                        ForEach(reviews) { review in
+                            ReviewRow(review: review, answer: { answer in resolve(review, answer) },
+                                      setTime: { date in
+                                          HubSync.setTime(review, start: date, in: context)
+                                          NotificationScheduler.reschedule(in: context)
+                                          refresh()
+                                      })
+                        }
                     }
                 }
 
@@ -132,10 +139,20 @@ struct ConnectionsScreen: View {
 private struct ReviewRow: View {
     let review: SyncReview
     let answer: (HubSync.Answer) -> Void
+    let setTime: (Date) -> Void
+    @State private var time = AppClock.calendar.nextDate(after: .now, matching: DateComponents(minute: 0),
+                                                          matchingPolicy: .nextTime) ?? .now
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(review.question).fixedSize(horizontal: false, vertical: true)
+            if let detail = review.detail, review.kind == .needsTime {
+                // Words from the email, shown as a quote only.
+                Text("“\(detail)”").font(.footnote).italic().foregroundStyle(.secondary)
+            }
+            if review.kind == .needsTime {
+                DatePicker("Starts", selection: $time, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+            }
             HStack {
                 switch review.kind {
                 case .conflict:
@@ -147,6 +164,14 @@ private struct ReviewRow: View {
                 case .duplicate:
                     Button("Same event") { answer(.yes) }
                     Button("Keep both") { answer(.no) }
+                case .needsTime:
+                    Button("Set time") { setTime(time) }
+                case .pendingMove:
+                    if HubSync.moveTarget(review.detail) != nil { Button("Move it") { answer(.yes) } }
+                    Button("Keep the time") { answer(.no) }
+                case .pendingCancel:
+                    Button("Delete", role: .destructive) { answer(.yes) }
+                    Button("It's still on") { answer(.no) }
                 }
             }
             .buttonStyle(.bordered)

@@ -22,6 +22,34 @@ public enum SyncNotes {
         public var fixed: Bool?
         /// The block was there (with or without an id).
         public var hasBlock: Bool
+        /// Every other line of the block, in order (source, thread, message, from, pending: …).
+        /// Tradeoff keeps them when it rewrites the block.
+        public var extra: [String] = []
+
+        /// The value of `key:` among the extra lines ("source" → "gmail").
+        public func value(_ key: String) -> String? {
+            extra.lazy.compactMap { line -> String? in
+                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                return parts.count == 2 && parts[0].lowercased() == key ? parts[1] : nil
+            }.first
+        }
+
+        /// Every `pending:` line's text, for the questions Tradeoff asks you.
+        public var pending: [String] {
+            extra.compactMap { line in
+                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                return parts.count == 2 && parts[0].lowercased() == "pending" ? parts[1] : nil
+            }
+        }
+
+        /// A level from the Gmail task's hint. Never above Critical: only you set alarms.
+        public var hintedLevel: ImportanceLevel? {
+            switch value("importance-hint")?.lowercased() {
+            case "test": .critical
+            case "appointment", "meeting": .important
+            default: nil
+            }
+        }
     }
 
     public static func parse(_ notes: String?) -> Parsed {
@@ -39,20 +67,17 @@ public enum SyncNotes {
             case "id": parsed.id = UUID(uuidString: parts[1])
             case "level": parsed.level = ImportanceLevel(rawValue: parts[1].lowercased())
             case "fixed": parsed.fixed = ["yes", "true", "1"].contains(parts[1].lowercased())
-            default: break
+            case "v": break
+            default: parsed.extra.append(line.trimmingCharacters(in: .whitespaces))
             }
         }
         return parsed
     }
 
-    public static func compose(userNotes: String, id: UUID, level: ImportanceLevel, fixed: Bool) -> String {
-        let block = """
-            \(marker)
-            id: \(id.uuidString)
-            level: \(level.rawValue)
-            fixed: \(fixed ? "yes" : "no")
-            v: \(version)
-            """
+    public static func compose(userNotes: String, id: UUID, level: ImportanceLevel, fixed: Bool,
+                               extra: [String] = []) -> String {
+        let block = ([marker, "id: \(id.uuidString)", "level: \(level.rawValue)", "fixed: \(fixed ? "yes" : "no")",
+                      "v: \(version)"] + extra).joined(separator: "\n")
         let user = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         return user.isEmpty ? block : user + "\n\n" + block
     }
