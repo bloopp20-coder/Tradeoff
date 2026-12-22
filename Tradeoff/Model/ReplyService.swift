@@ -1,0 +1,148 @@
+import EventKit
+import Foundation
+import SwiftData
+import SwapEngine
+import UIKit
+
+/// What the Gmail task needs to know that only Tradeoff knows, and the replies it drafted.
+///
+/// Tradeoff keeps one "Tradeoff · Preferences" event (all day, 1 Jan 2030) in the Tradeoff calendar. Its notes
+/// hold your waking hours, buffer and the free times for the next 7 days, worked out from everything in Tradeoff,
+/// routines included (which aren't synced to Google). The task offers only those times.
+@MainActor
+enum ReplyService {
+    static let preferencesTitle = "Tradeoff · Preferences"
+    private static let warnedKey = "reply.warned"
+    private static var lastPublished: String?
+
+    private static var preferencesDate: Date {
+        WallClock.date(dayKey: "2030-01-01", minute: 0, zoneID: AppClock.zoneID) ?? .distantFuture
+    }
+
+    // MARK: Preferences event
+
+    static func publishPreferences(in context: ModelContext, calendar: EKCalendar, store: EKEventStore, now: Date = .now) {
+        let json = preferencesJSON(in: context, now: now)
+        guard json != lastPublished else { return }
+        let day = preferencesDate
+        let existing = store.events(matching: store.predicateForEvents(withStart: day, end: day.addingTimeInterval(86_400),
+                                                                     calendars: [calendar]))
+            .first { $0.title == preferencesTitle }
+        if existing?.notes == json { lastPublished = json; return }
+        let event = existing ?? EKEvent(eventStore: store)
+        event.calendar = calendar
+        event.title = preferencesTitle
+        event.isAllDay = true
+        event.startDate = day
+        event.endDate = day.addingTimeInterval(86_400)
+        event.notes = json
+        event.alarms = nil
+        if (try? store.save(event, span: .thisEvent, commit: true)) != nil { lastPublished = json }
+    }
+
+    private static func preferencesJSON(in context: ModelContext, now: Date) -> String {
+        let todayKey = DayKey.key(for: now)
+        let keys = (0..<7).compactMap { WallClock.key(todayKey, plusDays: $0, zoneID: AppClock.zoneID) }
+        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
+        let rules = self.rules(tasks: tasks.filter { $0.dayKey == todayKey })
+        let windows = ReplyTimes.windows(days: keys.map { key in
+            ReplyTimes.DayInput(key: key, busy: busy(tasks.filter { $0.dayKey == key }))
+        }, now: TimeFormat.minuteOfDay(now), rules: rules)
+
+        let payload: [String: Any] = [
+            "v": 1,
+            "about": "Written by the Tradeoff app. Offer meeting times only from freeSlots (start and end inside one slot).",
+            "timeZone": AppClock.zoneID,
+            "updated": ISO8601DateFormatter().string(from: now),
+            "wake": hm(rules.wake),
+            "bed": hm(rules.bed),
+            "offerHours": ["from": hm(rules.offerFrom), "to": hm(rules.offerTo)],
+            "bufferMinutes": rules.buffer,
+            "replyTone": "Match the original message's language and tone. Never name the event that conflicts.",
+            "freeSlots": windows.map { ["date": $0.key, "from": hm($0.start), "to": hm($0.end)] },
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    /// "09:05": the 24-hour form the task reads and writes.
+    static func hm(_ minute: Minute) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
+
+    /// Waking hours: from your Wake up task (7:00 if there's none) to the end of your day.
+    static func rules(tasks: [TaskItem]) -> ReplyTimes.Rules {
+        let wake = tasks.first { ImportanceRules.isWakeUp($0.title) }?.start ?? 7 * 60
+        let bed = UserDefaults.standard.object(forKey: "endOfDay") as? Int ?? 23 * 60
+        let buffer = UserDefaults.standard.object(forKey: "overload.breakMinutes") as? Int ?? 10
+        return ReplyTimes.Rules(wake: wake, bed: bed, buffer: buffer)
+    }
+
+    /// Everything that takes time on a day, with the drive before places you go to.
+    static func busy(_ tasks: [TaskItem]) -> [ReplyTimes.Busy] {
+        tasks.filter { $0.status != .missed && $0.status != .swapped && !ImportanceRules.isWakeUp($0.title)
+            && !$0.title.hasPrefix("Conflict: ") && !$0.title.hasPrefix("Cancelled? ") }
+            .map { task in
+                let drive = LeaveBy.busyBefore(driveMinutes: TravelService.drive(for: task)?.minutes,
+                                               bufferMinutes: TravelService.bufferMinutes)
+                return ReplyTimes.Busy(start: max(0, task.start - drive), end: task.end, isCritical: task.level >= .critical)
+            }
+    }
+
+    // MARK: Replies the task drafted
+
+    struct Draft: Hashable {
+        var draftID: String
+        var to: String
+        var text: String
+        var times: [(key: String, start: Minute)]
+        var threadID: String?
+        static func == (a: Draft, b: Draft) -> Bool { a.draftID == b.draftID }
+        func hash(into hasher: inout Hasher) { hasher.combine(draftID) }
+    }
+
+    /// Reads the reply lines the task added: "reply: draft <id>", "reply-to:", "reply-times:", "reply-text:".
+    static func draft(in parsed: SyncNotes.Parsed) -> Draft? {
+        guard let reply = parsed.value("reply"), reply.lowercased().hasPrefix("draft") else { return nil }
+        let id = reply.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        let times = (parsed.value("reply-times") ?? "").split(separator: ";").compactMap { part -> (key: String, start: Minute)? in
+            let bits = part.trimmingCharacters(in: .whitespaces).split(separator: " ")
+            guard bits.count == 2 else { return nil }
+            let hm = bits[1].split(separator: ":").compactMap { Int($0) }
+            guard hm.count == 2 else { return nil }
+            return (String(bits[0]), hm[0] * 60 + hm[1])
+        }
+        return Draft(draftID: id, to: parsed.value("reply-to") ?? "", text: parsed.value("reply-text") ?? "",
+                     times: times, threadID: parsed.value("thread"))
+    }
+
+    /// Offered times that something in Tradeoff now uses.
+    static func takenTimes(_ draft: Draft, in context: ModelContext, excluding taskID: UUID?) -> [(key: String, start: Minute)] {
+        let keys = Array(Set(draft.times.map(\.key)))
+        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
+        let busy = Dictionary(grouping: tasks.filter { $0.id != taskID }, by: \.dayKey).mapValues(busy)
+        return ReplyTimes.taken(draft.times, busy: busy)
+    }
+
+    /// Tells you once per draft when one of its times gets taken before you send it.
+    static func warnIfTaken(_ draft: Draft, title: String, in context: ModelContext, excluding taskID: UUID?) {
+        let taken = takenTimes(draft, in: context, excluding: taskID)
+        var warned = Set(UserDefaults.standard.stringArray(forKey: warnedKey) ?? [])
+        guard let first = taken.first, !warned.contains(draft.draftID) else { return }
+        warned.insert(draft.draftID)
+        UserDefaults.standard.set(Array(warned), forKey: warnedKey)
+        NotificationScheduler.confirm("The reply about \(title) offers \(describe(first)), which is now taken. Change it in Gmail before sending.")
+    }
+
+    static func describe(_ time: (key: String, start: Minute)) -> String {
+        let day = DayKey.date(from: time.key).map { $0.formatted(.dateTime.weekday(.abbreviated).day()) } ?? time.key
+        return "\(day) \(TimeFormat.time(time.start))"
+    }
+
+    /// The Gmail app if it's installed (the draft is in Drafts and in the thread), otherwise Gmail on the web.
+    static func openInGmail(_ draft: Draft) {
+        if let app = URL(string: "googlegmail://"), UIApplication.shared.canOpenURL(app) {
+            UIApplication.shared.open(app)
+        } else if let web = URL(string: "https://mail.google.com/mail/u/0/#drafts") {
+            UIApplication.shared.open(web)
+        }
+    }
+}

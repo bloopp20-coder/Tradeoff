@@ -1,4 +1,5 @@
 import EventKit
+import SwapEngine
 import SwiftData
 import SwiftUI
 
@@ -36,7 +37,8 @@ struct ConnectionsScreen: View {
                 if !reviews.isEmpty {
                     Section("Waiting for you") {
                         ForEach(reviews) { review in
-                            ReviewRow(review: review, answer: { answer in resolve(review, answer) },
+                            ReviewRow(review: review, taken: takenTimes(review),
+                                      answer: { answer in resolve(review, answer) },
                                       setTime: { date in
                                           HubSync.setTime(review, start: date, in: context)
                                           NotificationScheduler.reschedule(in: context)
@@ -129,6 +131,14 @@ struct ConnectionsScreen: View {
         refresh()
     }
 
+    /// Offered times that are now taken, for a reply waiting in Gmail.
+    private func takenTimes(_ review: SyncReview) -> [String] {
+        guard review.kind == .replyWaiting else { return [] }
+        let parsed = SyncNotes.parse("— tradeoff —\nreply: draft \(review.detail ?? "")\nreply-times: \(review.replyTimes ?? "")")
+        guard let draft = ReplyService.draft(in: parsed) else { return [] }
+        return ReplyService.takenTimes(draft, in: context, excluding: review.taskID).map(ReplyService.describe)
+    }
+
     private func resolve(_ review: SyncReview, _ answer: HubSync.Answer) {
         HubSync.resolve(review, answer, in: context)
         NotificationScheduler.reschedule(in: context)
@@ -138,6 +148,7 @@ struct ConnectionsScreen: View {
 
 private struct ReviewRow: View {
     let review: SyncReview
+    var taken: [String] = []
     let answer: (HubSync.Answer) -> Void
     let setTime: (Date) -> Void
     @State private var time = AppClock.calendar.nextDate(after: .now, matching: DateComponents(minute: 0),
@@ -149,6 +160,24 @@ private struct ReviewRow: View {
             if let detail = review.detail, review.kind == .needsTime {
                 // Words from the email, shown as a quote only.
                 Text("“\(detail)”").font(.footnote).italic().foregroundStyle(.secondary)
+            }
+            if review.kind == .replyWaiting {
+                if let to = review.replyTo, !to.isEmpty {
+                    LabeledContent("To", value: to).font(.footnote)
+                }
+                if let text = review.replyText, !text.isEmpty {
+                    Text("“\(text)”").font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let parsed = SyncNotes.parse("— tradeoff —\nreply: draft x\nreply-times: \(review.replyTimes ?? "")")
+                let times = (ReplyService.draft(in: parsed)?.times ?? []).map(ReplyService.describe)
+                if !times.isEmpty {
+                    Text("Offers: " + times.joined(separator: ", ")).font(.footnote)
+                }
+                ForEach(taken, id: \.self) { time in
+                    Label("\(time) is now taken. Change it in Gmail before sending.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
             }
             if review.kind == .needsTime {
                 DatePicker("Starts", selection: $time, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
@@ -172,6 +201,14 @@ private struct ReviewRow: View {
                 case .pendingCancel:
                     Button("Delete", role: .destructive) { answer(.yes) }
                     Button("It's still on") { answer(.no) }
+                case .replyWaiting:
+                    Button("Open in Gmail") {
+                        ReplyService.openInGmail(ReplyService.Draft(draftID: review.detail ?? "", to: "", text: "", times: []))
+                    }
+                    Button("Done") { answer(.yes) }
+                case .conflictAsk:
+                    Button("Keep it") { answer(.yes) }
+                    Button("Delete", role: .destructive) { answer(.no) }
                 }
             }
             .buttonStyle(.bordered)

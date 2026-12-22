@@ -29,6 +29,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case conflict, deleteInCalendar, deleteInTradeoff, duplicate
         /// From the Gmail task: an event with no clear time, a move it wasn't allowed to make, a possible cancellation.
         case needsTime, pendingMove, pendingCancel
+        /// The Gmail task drafted a reply about a clash; or it couldn't tell which of two events matters more.
+        case replyWaiting, conflictAsk
     }
     var kind: Kind
     var taskID: UUID?
@@ -36,6 +38,10 @@ struct SyncReview: Codable, Hashable, Identifiable {
     var title: String
     /// The `pending:` text, or the email's quote for "needs a time". Quoted text from an email: never acted on.
     var detail: String?
+    /// For a reply waiting: who it goes to, its text, and the times it offers ("2026-12-24 18:00; …").
+    var replyTo: String?
+    var replyText: String?
+    var replyTimes: String?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -47,6 +53,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case .needsTime: "An email mentions \(title), but no clear time. When is it?"
         case .pendingMove: "An email asks to move \(title)\(HubSync.moveTarget(detail).map { " to \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). Move it?"
         case .pendingCancel: "An email suggests \(title) is cancelled. Delete it?"
+        case .replyWaiting: "A reply about \(title) is waiting in Gmail. Nothing is sent until you send it."
+        case .conflictAsk: "\(title) clashes with something else. Keep it?"
         }
     }
 }
@@ -156,6 +164,7 @@ enum HubSync {
         var eventsByKey = Dictionary(events.map { (key(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
 
         let links = (try? context.fetch(FetchDescriptor<SyncLink>())) ?? []
+        var liveDrafts: Set<String> = []
         let allTasks = (try? context.fetch(FetchDescriptor<TaskItem>())) ?? []
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var linkedTasks: Set<UUID> = []
@@ -184,6 +193,10 @@ enum HubSync {
             case (let task?, let event?):
                 if reconcile(task, event, link, summary: &summary) { changed = true }
                 askAboutPending(task, event, eventKey: link.eventKey)
+                if let draft = askAboutReply(task, event, eventKey: link.eventKey) {
+                    liveDrafts.insert(draft.draftID)
+                    ReplyService.warnIfTaken(draft, title: task.title, in: context, excluding: task.id)
+                }
             }
         }
 
@@ -236,6 +249,9 @@ enum HubSync {
 
         try? store.commit()
         if changed { try? context.save() }
+        // A reply that was sent (the task marks it "reply: sent") or removed stops waiting.
+        reviews.removeAll { $0.kind == .replyWaiting && !liveDrafts.contains($0.detail ?? "") }
+        ReplyService.publishPreferences(in: context, calendar: calendar, store: store, now: now)
         UserDefaults.standard.set(now, forKey: lastSyncKey)
         AppState.shared.syncReviewCount = reviews.count
         return summary
@@ -350,6 +366,16 @@ enum HubSync {
             }
         case (.needsTime, _):
             break   // answered with a time: see `setTime`
+        case (.replyWaiting, _):
+            var done = UserDefaults.standard.stringArray(forKey: doneDraftsKey) ?? []
+            if let id = review.detail { done.append(id) }
+            UserDefaults.standard.set(done, forKey: doneDraftsKey)
+        case (.conflictAsk, .yes):
+            if let event { clearPending(review.detail ?? "", on: event); try? store.save(event, span: .thisEvent, commit: false) }
+        case (.conflictAsk, .no):
+            if let event { try? store.remove(event, span: .thisEvent, commit: false) }
+            task.map(context.delete)
+            link.map(context.delete)
         }
         try? store.commit()
         try? context.save()
@@ -494,11 +520,27 @@ enum HubSync {
     private static func askAboutPending(_ task: TaskItem, _ event: EKEvent, eventKey: String) {
         for line in SyncNotes.parse(event.notes).pending {
             let lower = line.lowercased()
-            let kind: SyncReview.Kind? = lower.hasPrefix("move to") ? .pendingMove : lower.hasPrefix("cancel") ? .pendingCancel : nil
+            let kind: SyncReview.Kind? = lower.hasPrefix("move to") ? .pendingMove : lower.hasPrefix("cancel") ? .pendingCancel
+                : lower.hasPrefix("conflict - ask") ? .conflictAsk : nil
             guard let kind else { continue }
             let title = task.title.replacingOccurrences(of: "Cancelled? ", with: "")
             ask(SyncReview(kind: kind, taskID: task.id, eventKey: eventKey, title: title, detail: line))
         }
+    }
+
+    private static let doneDraftsKey = "hub.doneDrafts"
+
+    /// A reply the task drafted, shown until it's sent or you tap Done.
+    private static func askAboutReply(_ task: TaskItem, _ event: EKEvent, eventKey: String) -> ReplyService.Draft? {
+        let parsed = SyncNotes.parse(event.notes)
+        guard let draft = ReplyService.draft(in: parsed) else { return nil }
+        let done = Set(UserDefaults.standard.stringArray(forKey: doneDraftsKey) ?? [])
+        if !done.contains(draft.draftID), !reviews.contains(where: { $0.kind == .replyWaiting && $0.detail == draft.draftID }) {
+            ask(SyncReview(kind: .replyWaiting, taskID: task.id, eventKey: eventKey,
+                           title: task.title.replacingOccurrences(of: "Conflict: ", with: ""), detail: draft.draftID,
+                           replyTo: draft.to, replyText: draft.text, replyTimes: parsed.value("reply-times")))
+        }
+        return draft
     }
 
     /// "move to 2027-01-12 15:00 (from 18c31)" → that moment, in your zone.
@@ -627,6 +669,23 @@ struct SyncTradeoffIntent: AppIntent {
 extension HubSync {
     /// Writes three events into the linked calendar exactly as the Gmail task would: a clear one, one with no time,
     /// and a cancellation of the clear one's twin. For testing without waiting for real mail.
+    private static func sampleFreeTimes() -> String {
+        guard let calendar = linkedCalendar else { return "" }
+        let day = WallClock.date(dayKey: "2030-01-01", minute: 0, zoneID: AppClock.zoneID) ?? .distantFuture
+        let notes = store.events(matching: store.predicateForEvents(withStart: day, end: day.addingTimeInterval(86_400),
+                                                                   calendars: [calendar]))
+            .first { $0.title == ReplyService.preferencesTitle }?.notes ?? ""
+        guard let data = notes.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let slots = object["freeSlots"] as? [[String: String]] else { return "" }
+        var seen: [String] = []
+        var picks: [String] = []
+        for slot in slots where !seen.contains(slot["date"] ?? "") && picks.count < 3 {
+            seen.append(slot["date"] ?? ""); picks.append("\(slot["date"] ?? "") \(slot["from"] ?? "")")
+        }
+        return picks.joined(separator: "; ")
+    }
+
     static func addSampleGmailEvents() {
         guard let calendar = linkedCalendar else { return }
         let cal = AppClock.calendar
@@ -656,6 +715,12 @@ extension HubSync {
                 + block("sample-b", "social", ["pending: needs time"]))
         event("Cancelled? Guitar lesson", start: tomorrow.addingTimeInterval(17 * 3600), minutes: 45,
               notes: "Teacher is sick.\n\n" + block("sample-c", "appointment", ["pending: cancel (from sample-c-m2)"]))
+        // A clash the task answered with a draft (Phase 7). Two of the offered times are the earliest free slots.
+        let free = sampleFreeTimes()
+        event("Conflict: Party at Yoni's", start: tomorrow.addingTimeInterval(11 * 3600), minutes: 60,
+              notes: "Yoni invites you to a party.\n\n" + block("sample-d", "social", [
+                "reply: draft sample-draft-d", "reply-to: yoni@example.com", "reply-times: " + free,
+                "reply-text: Thanks for the invite! I'm already booked then. Could we do one of these instead? " + free]))
         try? store.commit()
     }
 }

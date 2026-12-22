@@ -13,6 +13,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>waze</string>
+		<string>googlegmail</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Tradeoff works out the drive to your task's location, so it can tell you when to leave. Your location stays on this iPhone.</string>

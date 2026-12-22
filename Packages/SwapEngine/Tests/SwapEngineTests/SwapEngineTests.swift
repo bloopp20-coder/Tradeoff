@@ -1103,3 +1103,41 @@ struct LeaveByTests {
         #expect(both.level == .important)
     }
 }
+
+@Suite("Reply times")
+struct ReplyTimesTests {
+    let rules = ReplyTimes.Rules(wake: 7 * 60, bed: 23 * 60)   // offers between 9:00 and 21:00
+
+    @Test func windowsAvoidSleepBuffersAndCriticalEvents() {
+        let days = [
+            ReplyTimes.DayInput(key: "d0", busy: []),
+            ReplyTimes.DayInput(key: "d1", busy: [.init(start: 10 * 60, end: 11 * 60),
+                                                  .init(start: 15 * 60, end: 16 * 60, isCritical: true)]),
+        ]
+        let windows = ReplyTimes.windows(days: days, now: 18 * 60, rules: rules)
+        // Today: nothing before 20:00 (2 hours from now), and nothing after 21:00 → one hour left.
+        #expect(windows.first == .init(key: "d0", start: 20 * 60, end: 21 * 60))
+        // Tomorrow: 9:00–9:50, 11:30 (buffer, rounded) – 14:00 (an hour clear of the exam), 17:00–21:00.
+        let tomorrow = windows.filter { $0.key == "d1" }
+        #expect(tomorrow == [.init(key: "d1", start: 11 * 60 + 30, end: 14 * 60),
+                             .init(key: "d1", start: 17 * 60, end: 21 * 60)])
+    }
+
+    @Test func threeTimesSpreadOverDays() {
+        let windows = [ReplyTimes.Window(key: "d1", start: 9 * 60, end: 21 * 60),
+                       ReplyTimes.Window(key: "d2", start: 9 * 60, end: 21 * 60)]
+        let picks = ReplyTimes.pickThree(windows)
+        #expect(picks.count == 3)
+        #expect(Set(picks.map(\.key)) == ["d1", "d2"])
+        // Two on the same day are at least 2 hours apart.
+        let sameDay = picks.filter { $0.key == "d1" }.map(\.start)
+        #expect(sameDay.count < 2 || abs(sameDay[0] - sameDay[1]) >= 120)
+    }
+
+    @Test func takingAnOfferedTimeIsNoticed() {
+        let offered: [(key: String, start: Minute)] = [("d1", 18 * 60), ("d2", 9 * 60)]
+        let busy = ["d1": [ReplyTimes.Busy(start: 18 * 60 + 30, end: 19 * 60)]]
+        let taken = ReplyTimes.taken(offered, busy: busy)
+        #expect(taken.count == 1 && taken[0].key == "d1")
+    }
+}
