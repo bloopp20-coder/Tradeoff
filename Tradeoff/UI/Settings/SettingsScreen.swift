@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @AppStorage("graceMinutes") private var graceMinutes = 10
     @AppStorage("remindersOn") private var remindersOn = true
     @AppStorage(AlarmScheduler.settingKey) private var wakeAlarm = false
+    @AppStorage(SpokenSounds.settingKey) private var speakNotifications = true
     @State private var alarmDenied = false
     @Query(sort: \ReminderRule.createdAt) private var learnedRules: [ReminderRule]
     @AppStorage("checkInsOn") private var checkInsOn = true
@@ -49,6 +50,13 @@ struct SettingsScreen: View {
                         }
                     }
                     Toggle("Reminders", isOn: $remindersOn)
+                    Toggle(isOn: $speakNotifications) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Say them out loud")
+                            Text("Important ones ask “Homework. Did you start?” even when locked. Tap to answer by voice. Silent mode only vibrates.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle(isOn: Binding(get: { wakeAlarm }, set: { on in
                         if on {
                             Task {
@@ -105,7 +113,7 @@ struct SettingsScreen: View {
                 } header: {
                     Text("Voice check-in")
                 } footer: {
-                    Text("When you tap “Doing something else”, Tradeoff asks what you're doing and listens for your answer. Speech is understood on this iPhone only. iOS doesn't let apps start talking on their own, so it only speaks once you choose to answer.")
+                    Text("Tap a spoken check-in and Tradeoff opens already listening: say “yes”, “not yet”, “I'm gaming” or “stop reminding me”. During a class or test, questions arrive silently and are asked when it ends. Speech is understood on this iPhone only.")
                 }
 
                 Section {
@@ -197,7 +205,7 @@ struct SettingsScreen: View {
             .navigationTitle("Settings")
             .task(id: scenePhase) { permission = await NotificationScheduler.authorizationStatus() }
             .task { hasSampleHistory = SampleHistory.exists(in: context) }
-            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity, eveningReview, wakeAlarm]) { NotificationScheduler.reschedule(in: context) }
+            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity, eveningReview, wakeAlarm, speakNotifications]) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: graceMinutes) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: showCalendar) { _, on in
                 Task {

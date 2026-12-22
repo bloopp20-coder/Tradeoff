@@ -1,3 +1,4 @@
+import AudioToolbox
 import SwiftUI
 import SwiftData
 import SwapEngine
@@ -50,8 +51,20 @@ struct CheckInSheet: View {
         .sensoryFeedback(.selection, trigger: outcome)
         .sensoryFeedback(.start, trigger: listener.state == .listening)
         .task {
-            // Ask out loud only while the app is open on screen: iOS never lets an app start talking by itself.
-            guard askAloud, scenePhase == .active, outcome == nil else { return }
+            let fromNotification = AppState.shared.checkInListensAtOnce
+            AppState.shared.checkInListensAtOnce = false
+            guard askAloud, outcome == nil else { return }
+            // Opened from the Lock Screen, the app becomes active only after Face ID. Wait for that:
+            // iOS never lets an app talk or listen from the background.
+            for _ in 0..<40 where scenePhase != .active { try? await Task.sleep(for: .milliseconds(150)) }
+            guard scenePhase == .active else { return }
+            if fromNotification && step == .question {
+                // The notification already said "Did you start …?". A short tone, then listen.
+                AudioServicesPlaySystemSound(1113)
+                try? await Task.sleep(for: .milliseconds(350))
+                listenForAnswer()
+                return
+            }
             try? await Task.sleep(for: .milliseconds(400))
             let line = step == .question ? "Did you start \(item.title)?" : "What are you doing instead of \(item.title)?"
             speaker.say(line) { listenForAnswer() }
@@ -176,6 +189,12 @@ struct CheckInSheet: View {
             case .skip:
                 CheckInService.skip(item, in: context)
                 if byVoice { VoiceSpeaker.parting.say("Okay, skipped.") }
+                dismiss()
+            case .stopReminding:
+                let message = ImportanceService.stopReminding(item, in: context)
+                NotificationScheduler.clearDelivered(for: item.id)
+                NotificationScheduler.reschedule(in: context)
+                if byVoice { VoiceSpeaker.parting.say(message) }
                 dismiss()
             case .unknown:
                 errorText = "Didn't catch what that is: “\(trimmed)”. Try again or tap an answer."

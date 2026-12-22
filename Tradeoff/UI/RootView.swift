@@ -149,6 +149,7 @@ struct RootView: View {
               appState.reviewDayKey == nil else { return }
         if let missed = CheckInService.missedTasks(in: context).first {
             appState.checkInSkipsQuestion = false
+            appState.checkInListensAtOnce = false
             appState.checkInTaskID = missed.id
         }
     }

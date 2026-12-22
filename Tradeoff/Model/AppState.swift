@@ -17,6 +17,10 @@ final class AppState {
     /// The user already said they're doing something else (⇄ or the notification button): skip "Did you start?".
     var checkInSkipsQuestion = false
 
+    /// The check-in was opened by tapping a notification that already asked the question out loud,
+    /// so the sheet starts listening straight away instead of asking again.
+    var checkInListensAtOnce = false
+
     /// The day whose evening review is open.
     var reviewDayKey: String?
 

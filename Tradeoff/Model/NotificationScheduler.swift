@@ -71,11 +71,42 @@ enum NotificationScheduler {
         let alarmsRing = AlarmScheduler.isActive
 
         var requests: [(Date, UNNotificationRequest)] = []
+        var spokenLines: Set<String> = []
+        /// Questions held back during a class or test, said once it ends. One per task.
+        var afterQuiet: [String: (Date, UNNotificationRequest)] = [:]
+
+        /// Adds one notification: spoken if there's a line, silent (and repeated at the end) during a quiet event.
+        func add(_ id: String, _ content: UNMutableNotificationContent, at fire: Date, for item: TaskItem,
+                 level: ImportanceLevel, line: String?, latest: Date) {
+            content.sound = .default
+            content.interruptionLevel = level >= .critical ? .timeSensitive : .active
+            if let line {
+                spokenLines.insert(line)
+                if let spoken = SpokenSounds.sound(for: line) { content.sound = spoken }
+            }
+            if let event = quietEvent(at: fire, excluding: item, in: items), let eventEnd = event.endDate {
+                // In class or a test: arrive silently now, and ask out loud when it's over (if there's still time).
+                let spokenSound = content.sound
+                content.sound = nil
+                content.interruptionLevel = .passive
+                if line != nil, eventEnd > now, eventEnd <= latest, afterQuiet[item.id.uuidString] == nil {
+                    let after = content.mutableCopy() as! UNMutableNotificationContent
+                    after.sound = spokenSound
+                    after.interruptionLevel = level >= .critical ? .timeSensitive : .active
+                    after.subtitle = "\(event.title) is over"
+                    afterQuiet[item.id.uuidString] = (eventEnd, request("after-\(item.id)", after, eventEnd))
+                }
+            }
+            requests.append((fire, request(id, content, fire)))
+        }
+
         for item in items where item.status == .planned && item.calendarEventID == nil {
-            guard let start = item.startDate else { continue }
+            guard let start = item.startDate, let end = item.endDate else { continue }
             let range = TimeFormat.range(item.start, item.end)
             // An Alarm-level task rings as an alarm. If alarms are off, it's reminded like a Critical task.
             let level: ImportanceLevel = item.level == .alarm && !alarmsRing ? .critical : item.level
+            // Important and above are said out loud; a Normal reminder is a plain sound.
+            let speaks = level >= .important
 
             if remindersOn {
                 for offset in level.leadMinutes {
@@ -85,12 +116,12 @@ enum NotificationScheduler {
                     content.title = offset == 0 ? "\(item.title) starts now"
                         : "\(item.title) in \(TimeFormat.duration(offset))"
                     content.body = range
-                    content.sound = .default
                     content.categoryIdentifier = reminderCategory
                     content.userInfo = [taskIDKey: item.id.uuidString]
                     content.threadIdentifier = item.dayKey
-                    content.interruptionLevel = level >= .critical ? .timeSensitive : .active
-                    requests.append((fire, request("remind-\(item.id)-\(offset)", content, fire)))
+                    let line = offset == 0 ? "\(item.title). Starting now." : "\(item.title), in \(offset) minutes."
+                    add("remind-\(item.id)-\(offset)", content, at: fire, for: item, level: level,
+                        line: speaks ? line : nil, latest: end)
                 }
             }
 
@@ -98,16 +129,21 @@ enum NotificationScheduler {
             if checkInsOn && level.followUps > 0 {
                 let times = nudgeTimes(for: item, start: start, grace: grace, count: level.followUps)
                 for fire in times where fire > now {
-                    let content = nudgeContent(for: item, at: fire, start: start, isLast: fire == times.last)
+                    let isLast = fire == times.last
+                    let content = nudgeContent(for: item, at: fire, start: start, isLast: isLast)
                     content.categoryIdentifier = checkInCategory
                     content.userInfo = [taskIDKey: item.id.uuidString]
                     content.threadIdentifier = "nudge-\(item.id)"
-                    content.interruptionLevel = level >= .critical ? .timeSensitive : .active
+                    let line = isLast && fire.timeIntervalSince(start) > 20 * 60
+                        ? "\(item.title). Last call. Did you start?"
+                        : "\(item.title). Did you start? Tap to answer."
                     let stamp = Int(fire.timeIntervalSince1970)
-                    requests.append((fire, request("nudge-\(item.id)-\(stamp)", content, fire)))
+                    add("nudge-\(item.id)-\(stamp)", content, at: fire, for: item, level: level,
+                        line: line, latest: end.addingTimeInterval(-5 * 60))
                 }
             }
         }
+        requests += afterQuiet.values
 
         AlarmScheduler.sync(in: context, now: now)
 
@@ -123,6 +159,23 @@ enum NotificationScheduler {
         for (_, request) in requests.sorted(by: { $0.0 < $1.0 }).prefix(limit) {
             center.add(request)
         }
+
+        // Record any question not yet turned into sound, then schedule again so the notifications use it.
+        SpokenSounds.finish(keeping: spokenLines) { reschedule(in: context) }
+    }
+
+    /// A class, a meeting with other people, or a test happening at `date` (not the task itself).
+    /// Questions during one arrive silently and are said when it ends.
+    static func quietEvent(at date: Date, excluding item: TaskItem, in items: [TaskItem]) -> TaskItem? {
+        items.first { other in
+            guard other.id != item.id, other.status != .missed, other.status != .swapped,
+                  let start = other.startDate, let end = other.endDate, start <= date, date < end else { return false }
+            return isQuiet(other)
+        }
+    }
+
+    static func isQuiet(_ event: TaskItem) -> Bool {
+        event.categoryID == "class" || event.hasAttendees || event.level == .critical
     }
 
     /// When to nudge: after the grace period, then every 15 min (up to `count`), while at least 5 min of the task is left.
@@ -175,7 +228,7 @@ enum NotificationScheduler {
     static func clearDelivered(for id: UUID) {
         Task {
             let delivered = await center.deliveredNotifications()
-            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix("nudge-\(id)") }
+            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix("nudge-\(id)") || $0.hasPrefix("after-\(id)") }
             center.removeDeliveredNotifications(withIdentifiers: ids)
         }
     }

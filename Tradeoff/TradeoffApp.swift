@@ -89,11 +89,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
         case NotificationScheduler.somethingElseAction:
             AppState.shared.checkInSkipsQuestion = true
+            AppState.shared.checkInListensAtOnce = false
             AppState.shared.checkInTaskID = id
         default:
             // Tapping the nudge opens the app straight into "Did you start?".
+            // The notification already asked out loud, so the app opens listening: one tap, no second one.
             if category == NotificationScheduler.checkInCategory {
                 AppState.shared.checkInSkipsQuestion = false
+                AppState.shared.checkInListensAtOnce = true
                 AppState.shared.checkInTaskID = id
             }
         }

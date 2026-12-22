@@ -256,11 +256,14 @@ enum VoiceAnswer {
         case skip
         /// A plain "no" to "Did you start?" (no activity named).
         case no
+        /// "Stop reminding me about this."
+        case stopReminding
         case unknown
     }
 
     /// Answer to "Did you start X?". A named activity wins ("no, I'm gaming").
     static func interpretStarted(_ text: String, missedCategoryID: String) async -> Meaning {
+        if asksToStopReminding(text) { return .stopReminding }
         let lower = " " + text.lowercased().filter { $0.isLetter || $0 == " " || $0 == "'" } + " "
         if [" not yet ", " in a minute ", " later ", " soon ", " give me "].contains(where: lower.contains) { return .snooze }
         if [" skip ", " not today "].contains(where: lower.contains) { return .skip }
@@ -281,6 +284,7 @@ enum VoiceAnswer {
 
     /// Layer 1: keywords (instant, always works). Layer 2: Apple's on-device model, when this iPhone has it.
     static func interpret(_ text: String, missedCategoryID: String) async -> Meaning {
+        if asksToStopReminding(text) { return .stopReminding }
         let lower = " " + text.lowercased() + " "
         if [" skip ", " skipping ", " not doing it ", " not today "].contains(where: lower.contains) { return .skip }
         switch IntentMatcher(library: .app).interpret(text, missedCategoryID: missedCategoryID) {
@@ -293,6 +297,14 @@ enum VoiceAnswer {
             }
             return .unknown
         }
+    }
+
+    /// "Stop reminding me (about this)", "don't remind me", "no more reminders"…
+    static func asksToStopReminding(_ text: String) -> Bool {
+        let words = " " + text.lowercased().filter { $0.isLetter || $0 == " " || $0 == "'" }
+            .replacingOccurrences(of: "'", with: "") + " "
+        return [" stop reminding ", " dont remind ", " do not remind ", " no more reminders ", " stop asking ",
+                " stop the reminders "].contains(where: words.contains)
     }
 
     /// "yes" / "no" after the trade is read out.

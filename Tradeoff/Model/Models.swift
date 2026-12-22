@@ -105,6 +105,8 @@ final class TaskItem {
     /// The level in effect and why, refreshed by `ImportanceService` before reminders are scheduled.
     var levelRaw: String = ImportanceLevel.normal.rawValue
     var levelReason: String = ""
+    /// A calendar event with other people in it. Questions during it are held until it ends.
+    var hasAttendees: Bool = false
 
     init(dayKey: String, draft: TaskDraft, routineID: UUID? = nil) {
         self.dayKey = dayKey

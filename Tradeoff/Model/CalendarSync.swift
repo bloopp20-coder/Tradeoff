@@ -64,6 +64,7 @@ enum CalendarSync {
             item.start = startMinute
             item.duration = minutes
             item.isHard = true
+            item.hasAttendees = event.hasAttendees
             item.reminderOffsets = []   // the Calendar app sends its own alerts
             if let notes = event.notes, item.notes.isEmpty { item.notes = notes }
         }
