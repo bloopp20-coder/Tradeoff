@@ -133,6 +133,24 @@ struct SettingsScreen: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        ConnectionsScreen()
+                    } label: {
+                        LabeledContent {
+                            if AppState.shared.syncReviewCount > 0 {
+                                Text("\(AppState.shared.syncReviewCount) waiting").foregroundStyle(.orange)
+                            } else {
+                                Text(HubSync.isLinked ? "Linked" : "Not linked")
+                            }
+                        } label: {
+                            Label("Connections", systemImage: "link")
+                        }
+                    }
+                } footer: {
+                    Text("Sync your tasks with a Tradeoff calendar in Google.")
+                }
+
+                Section {
                     Toggle("Show Calendar events", isOn: $showCalendar)
                     if calendarDenied {
                         Button {
@@ -144,7 +162,7 @@ struct SettingsScreen: View {
                 } header: {
                     Text("Calendar")
                 } footer: {
-                    Text("Events from the Calendar app appear on your timeline as fixed tasks, so swaps plan around them. Change them in the Calendar app.")
+                    Text("Events from your other calendars appear on your timeline as fixed tasks, so swaps plan around them. Tradeoff never changes them; edit them in the Calendar app.")
                 }
 
                 Section {
@@ -197,7 +215,7 @@ struct SettingsScreen: View {
                 }
 
                 Section {
-                    Label("Everything stays on this iPhone. No account, no internet.", systemImage: "lock.shield.fill")
+                    Label("Everything stays on this iPhone, unless you link a calendar in Connections.", systemImage: "lock.shield.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

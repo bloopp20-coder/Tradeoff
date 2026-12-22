@@ -31,6 +31,9 @@ final class AppState {
 
     /// Today no longer fits: the "what should give?" sheet is open with this report.
     var overload: OverloadAdvisor.Report?
+    /// Calendar changes waiting for a yes (deletes, conflicts on Fixed or Critical tasks, look-alikes).
+    var syncReviewCount = 0
+
     /// Days that don't fit and are waiting for an answer. Shown as a badge.
     var overloadedDays: Set<String> = []
 

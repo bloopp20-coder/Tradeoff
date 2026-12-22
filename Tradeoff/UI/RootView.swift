@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import SwapEngine
+import EventKit
 
 enum AppTab: Hashable {
     case timeline, routines, history, settings
@@ -123,9 +124,16 @@ struct RootView: View {
             try? context.save()
             NotificationScheduler.reschedule(in: context)
             if phase == .active {
+                HubSync.sync(in: context)   // full compare-and-repair on every return
                 moveMissedTasks()
                 askAboutCurrentTask()
+            } else if phase == .background {
+                HubSync.scheduleBackgroundSync()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+            // iOS fetched new data from Google (or another app changed a calendar): pull it in.
+            HubSync.sync(in: context)
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleReschedule()
@@ -189,6 +197,7 @@ struct RootView: View {
         rescheduleTask = Task {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
+            HubSync.sync(in: context)   // push edits made in Tradeoff
             NotificationScheduler.reschedule(in: context)
             OverloadService.check(in: context, canAsk: canAskOverload)
         }

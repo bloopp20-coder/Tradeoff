@@ -348,7 +348,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Tradeoff;
 				INFOPLIST_FILE = "Config/Tradeoff-Info.plist";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Tradeoff shows your calendar events on your timeline as fixed tasks. They stay on this iPhone.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Tradeoff shows your calendar events on your timeline, and keeps your tasks in sync with a calendar you link. It never changes your other calendars.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tradeoff listens for your answer when it checks in on a task. Audio stays on this iPhone.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Tradeoff turns your spoken check-in answer into text on this iPhone. Nothing is sent anywhere.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
@@ -383,7 +383,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Tradeoff;
 				INFOPLIST_FILE = "Config/Tradeoff-Info.plist";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Tradeoff shows your calendar events on your timeline as fixed tasks. They stay on this iPhone.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Tradeoff shows your calendar events on your timeline, and keeps your tasks in sync with a calendar you link. It never changes your other calendars.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tradeoff listens for your answer when it checks in on a task. Audio stays on this iPhone.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Tradeoff turns your spoken check-in answer into text on this iPhone. Nothing is sent anywhere.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;

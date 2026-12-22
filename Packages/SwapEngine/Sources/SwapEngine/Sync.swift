@@ -1,0 +1,111 @@
+import Foundation
+
+/// The small block Tradeoff keeps at the end of a calendar event's notes (Google keeps it as the description):
+///
+///     — tradeoff —
+///     id: 6F1C…
+///     level: important
+///     fixed: yes
+///     v: 1
+///
+/// The id ties the event to its task for good. Level and Fixed are mirrored so other tools can read them.
+/// Events made elsewhere (the Gmail task) carry the block without an id; Tradeoff adds one.
+public enum SyncNotes {
+    public static let marker = "— tradeoff —"
+    public static let version = 1
+
+    public struct Parsed: Sendable, Hashable {
+        /// The notes without the block, as the user wrote them.
+        public var userNotes: String
+        public var id: UUID?
+        public var level: ImportanceLevel?
+        public var fixed: Bool?
+        /// The block was there (with or without an id).
+        public var hasBlock: Bool
+    }
+
+    public static func parse(_ notes: String?) -> Parsed {
+        let text = notes ?? ""
+        guard let range = text.range(of: marker, options: .backwards) else {
+            return Parsed(userNotes: text.trimmingCharacters(in: .whitespacesAndNewlines), id: nil, level: nil,
+                          fixed: nil, hasBlock: false)
+        }
+        let user = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        var parsed = Parsed(userNotes: user, id: nil, level: nil, fixed: nil, hasBlock: true)
+        for line in text[range.upperBound...].split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { continue }
+            switch parts[0].lowercased() {
+            case "id": parsed.id = UUID(uuidString: parts[1])
+            case "level": parsed.level = ImportanceLevel(rawValue: parts[1].lowercased())
+            case "fixed": parsed.fixed = ["yes", "true", "1"].contains(parts[1].lowercased())
+            default: break
+            }
+        }
+        return parsed
+    }
+
+    public static func compose(userNotes: String, id: UUID, level: ImportanceLevel, fixed: Bool) -> String {
+        let block = """
+            \(marker)
+            id: \(id.uuidString)
+            level: \(level.rawValue)
+            fixed: \(fixed ? "yes" : "no")
+            v: \(version)
+            """
+        let user = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return user.isEmpty ? block : user + "\n\n" + block
+    }
+}
+
+/// A short, stable summary of an event's synced fields. Equal fingerprints mean "nothing changed",
+/// which is how Tradeoff ignores its own writes coming back.
+public enum SyncFingerprint {
+    public static func of(_ parts: [String]) -> String {
+        var hash: UInt64 = 1469598103934665603   // FNV-1a, stable between launches
+        for byte in parts.joined(separator: "\u{1F}").utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return String(hash, radix: 16)
+    }
+
+    /// Both sides are compared on what they share: title, real start and end, and the user's notes.
+    public static func event(title: String, start: Date, end: Date, userNotes: String) -> String {
+        of([title.trimmingCharacters(in: .whitespaces), String(Int(start.timeIntervalSince1970)),
+            String(Int(end.timeIntervalSince1970)), userNotes.trimmingCharacters(in: .whitespacesAndNewlines)])
+    }
+}
+
+/// What to do with one linked task and event after comparing both to the last sync.
+public enum SyncAction: Sendable, Hashable {
+    case nothing
+    /// Tradeoff changed: write it to the calendar.
+    case push
+    /// The calendar changed: bring it into Tradeoff.
+    case pull
+    /// Both changed: the newer one wins, and the user is told which.
+    case pushNewer
+    case pullNewer
+    /// Both changed on a Fixed or Critical task: the user picks.
+    case ask
+}
+
+public enum SyncRules {
+    public static func decide(localChanged: Bool, remoteChanged: Bool, localModified: Date, remoteModified: Date,
+                              isProtected: Bool) -> SyncAction {
+        switch (localChanged, remoteChanged) {
+        case (false, false): return .nothing
+        case (true, false): return .push
+        case (false, true): return .pull
+        case (true, true):
+            if isProtected { return .ask }
+            return localModified >= remoteModified ? .pushNewer : .pullNewer
+        }
+    }
+
+    /// "These look like the same event": same title (ignoring case and spaces) and starts within 5 minutes.
+    public static func looksSame(_ titleA: String, _ startA: Date, _ titleB: String, _ startB: Date) -> Bool {
+        func clean(_ s: String) -> String {
+            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        return clean(titleA) == clean(titleB) && abs(startA.timeIntervalSince(startB)) <= 5 * 60
+    }
+}

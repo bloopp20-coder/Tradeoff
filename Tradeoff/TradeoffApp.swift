@@ -13,6 +13,9 @@ struct TradeoffApp: App {
         }
         // Everything is stored on this iPhone only.
         .modelContainer(AppDelegate.container)
+        .backgroundTask(.appRefresh(HubSync.refreshTaskID)) {
+            await HubSync.backgroundSync()
+        }
     }
 }
 
@@ -22,8 +25,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Migration.backUpStoreOnce()
         do {
             let container = try ModelContainer(for: TaskItem.self, Routine.self, DayRecord.self, HistoryEvent.self,
-                                               ReminderRule.self)
+                                               ReminderRule.self, SyncLink.self)
             Migration.run(in: container.mainContext)
+            // Stamp every saved task, so calendar sync can tell which side changed last.
+            NotificationCenter.default.addObserver(forName: ModelContext.willSave, object: container.mainContext,
+                                                   queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    let context = AppDelegate.container.mainContext
+                    let now = Date.now
+                    for case let task as TaskItem in context.insertedModelsArray + context.changedModelsArray {
+                        task.modifiedAt = now
+                    }
+                }
+            }
             return container
         } catch {
             fatalError("Could not open the local database: \(error)")

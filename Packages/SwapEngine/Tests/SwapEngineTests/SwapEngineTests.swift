@@ -957,3 +957,73 @@ struct OverloadTests {
         #expect(report.options.first?.kind == .drop)
     }
 }
+
+@Suite("Calendar sync")
+struct SyncTests {
+    let id = UUID(uuidString: "6F1C2A3B-0000-4000-8000-0000000000AA")!
+
+    @Test func notesBlockRoundTrips() {
+        let notes = SyncNotes.compose(userNotes: "Bring the calculator.", id: id, level: .critical, fixed: true)
+        let parsed = SyncNotes.parse(notes)
+        #expect(parsed.userNotes == "Bring the calculator.")
+        #expect(parsed.id == id && parsed.level == .critical && parsed.fixed == true && parsed.hasBlock)
+        // Composing again from what was parsed gives the same text (no growth on every sync).
+        #expect(SyncNotes.compose(userNotes: parsed.userNotes, id: id, level: .critical, fixed: true) == notes)
+    }
+
+    @Test func eventsFromElsewhereHaveNoIDYet() {
+        let fromGmail = "Dentist at Dr. Levi\n\n— tradeoff —\nlevel: critical\nv: 1"
+        let parsed = SyncNotes.parse(fromGmail)
+        #expect(parsed.hasBlock && parsed.id == nil && parsed.level == .critical)
+        #expect(parsed.userNotes == "Dentist at Dr. Levi")
+        #expect(!SyncNotes.parse("Just notes").hasBlock)
+        #expect(SyncNotes.parse(nil).userNotes.isEmpty)
+    }
+
+    @Test func fingerprintsSeeRealChangesOnly() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = SyncFingerprint.event(title: "Gym", start: start, end: start + 3600, userNotes: "legs")
+        #expect(a == SyncFingerprint.event(title: "Gym ", start: start, end: start + 3600, userNotes: "legs\n"))
+        #expect(a != SyncFingerprint.event(title: "Gym", start: start + 300, end: start + 3600, userNotes: "legs"))
+    }
+
+    @Test func newerEditWinsUnlessProtected() {
+        let early = Date(timeIntervalSince1970: 1000), late = Date(timeIntervalSince1970: 2000)
+        #expect(SyncRules.decide(localChanged: false, remoteChanged: false, localModified: early, remoteModified: late,
+                                 isProtected: false) == .nothing)
+        #expect(SyncRules.decide(localChanged: true, remoteChanged: false, localModified: early, remoteModified: late,
+                                 isProtected: true) == .push)
+        #expect(SyncRules.decide(localChanged: false, remoteChanged: true, localModified: early, remoteModified: late,
+                                 isProtected: false) == .pull)
+        #expect(SyncRules.decide(localChanged: true, remoteChanged: true, localModified: early, remoteModified: late,
+                                 isProtected: false) == .pullNewer)
+        #expect(SyncRules.decide(localChanged: true, remoteChanged: true, localModified: late, remoteModified: early,
+                                 isProtected: false) == .pushNewer)
+        #expect(SyncRules.decide(localChanged: true, remoteChanged: true, localModified: late, remoteModified: early,
+                                 isProtected: true) == .ask)
+    }
+
+    @Test func duplicatesNeedSameTitleAndCloseStart() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(SyncRules.looksSame("Dentist", t, "dentist", t + 240))
+        #expect(!SyncRules.looksSame("Dentist", t, "Dentist", t + 600))
+        #expect(!SyncRules.looksSame("Dentist", t, "Doctor", t))
+    }
+
+    @Test func eventsFromOtherZonesShowInLocalTime() throws {
+        // Made in UTC: 09:00 UTC on 15 Jan 2027 is 11:00 in Jerusalem (winter, +2).
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let winter = try #require(utc.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 9)))
+        #expect(WallClock.key(for: winter, zoneID: "Asia/Jerusalem") == "2027-01-15")
+        #expect(WallClock.minute(of: winter, zoneID: "Asia/Jerusalem") == 11 * 60)
+        // Made in New York: 10:00 there on 1 Jul 2027 is 17:00 in Jerusalem (both on summer time).
+        var ny = Calendar(identifier: .gregorian)
+        ny.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        let summer = try #require(ny.date(from: DateComponents(year: 2027, month: 7, day: 1, hour: 10)))
+        #expect(WallClock.minute(of: summer, zoneID: "Asia/Jerusalem") == 17 * 60)
+        // Late evening in New York is already the next day here.
+        let late = try #require(ny.date(from: DateComponents(year: 2027, month: 7, day: 1, hour: 20)))
+        #expect(WallClock.key(for: late, zoneID: "Asia/Jerusalem") == "2027-07-02")
+    }
+}

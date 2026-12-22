@@ -107,6 +107,8 @@ final class TaskItem {
     var levelReason: String = ""
     /// A calendar event with other people in it. Questions during it are held until it ends.
     var hasAttendees: Bool = false
+    /// When this task was last saved, for "the newer edit wins" against the calendar.
+    var modifiedAt: Date = Date()
 
     init(dayKey: String, draft: TaskDraft, routineID: UUID? = nil) {
         self.dayKey = dayKey

@@ -144,6 +144,9 @@ struct TradeoffShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SomethingElseIntent(),
                     phrases: ["I'm doing something else in \(.applicationName)"],
                     shortTitle: "Doing something else", systemImageName: "arrow.left.arrow.right")
+        AppShortcut(intent: SyncTradeoffIntent(),
+                    phrases: ["Sync \(.applicationName)"],
+                    shortTitle: "Sync Tradeoff", systemImageName: "arrow.triangle.2.circlepath")
     }
 
     static let shortcutTileColor: ShortcutTileColor = .purple

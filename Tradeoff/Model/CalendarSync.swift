@@ -36,7 +36,11 @@ enum CalendarSync {
         let calendar = AppClock.calendar
         let start = calendar.startOfDay(for: first)
         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) ?? last
-        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        // The linked Tradeoff calendar is synced as real tasks (HubSync), so it isn't shown again here.
+        let linked = UserDefaults.standard.string(forKey: HubSync.calendarKey)
+        let others = store.calendars(for: .event).filter { $0.calendarIdentifier != linked }
+        let events = others.isEmpty ? [] :
+            store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: others))
 
         var byID = Dictionary(existing.map { ($0.calendarEventID!, $0) }, uniquingKeysWith: { a, _ in a })
         var seen: Set<String> = []
