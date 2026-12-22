@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwapEngine
 
 /// App-wide state shared between the notification delegate and the UI.
 @MainActor @Observable
@@ -23,6 +24,15 @@ final class AppState {
 
     /// The day whose evening review is open.
     var reviewDayKey: String?
+
+    /// The command sheet ("move gym to tomorrow at 6"). `commandListens` starts the mic at once.
+    var showCommands = false
+    var commandListens = false
+
+    /// Today no longer fits: the "what should give?" sheet is open with this report.
+    var overload: OverloadAdvisor.Report?
+    /// Days that don't fit and are waiting for an answer. Shown as a badge.
+    var overloadedDays: Set<String> = []
 
     /// Bumped to bring the timeline tab to the front.
     var showTimeline = 0

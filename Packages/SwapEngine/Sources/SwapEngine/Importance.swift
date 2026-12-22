@@ -92,6 +92,8 @@ public struct ImportanceDecision: Sendable, Equatable {
     public var level: ImportanceLevel
     /// Why, as a phrase that completes "Critical, because …".
     public var reason: String
+    /// False only for the "nothing marks it" default, where a model may break the tie.
+    public var isSignalled: Bool = true
 
     public init(level: ImportanceLevel, reason: String) {
         self.level = level
@@ -139,7 +141,9 @@ public enum ImportanceRules {
         if s.timesPostponed >= 3 { raises.append("it slipped \(s.timesPostponed) times") }
 
         if raises.isEmpty {
-            return ImportanceDecision(level: .normal, reason: "nothing marks it as urgent, so one reminder at the start")
+            var plain = ImportanceDecision(level: .normal, reason: "nothing marks it as urgent, so one reminder at the start")
+            plain.isSignalled = false
+            return plain
         }
         return ImportanceDecision(level: .important, reason: list(raises))
     }

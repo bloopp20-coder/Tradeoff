@@ -162,6 +162,8 @@ enum NotificationScheduler {
 
         // Record any question not yet turned into sound, then schedule again so the notifications use it.
         SpokenSounds.finish(keeping: spokenLines) { reschedule(in: context) }
+        // Titles the rules couldn't place: ask the on-device model once, then schedule again.
+        ImportanceTieBreaker.fill { reschedule(in: context) }
     }
 
     /// A class, a meeting with other people, or a test happening at `date` (not the task itself).

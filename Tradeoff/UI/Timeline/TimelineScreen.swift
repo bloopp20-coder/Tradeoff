@@ -107,6 +107,19 @@ struct TimelineScreen: View {
             }
             .buttonStyle(.plain)
             Spacer()
+            if AppState.shared.overloadedDays.contains(DayKey.key(for: selectedDate)) {
+                Button {
+                    if let found = OverloadService.report(in: context) { AppState.shared.overload = found.0 }
+                } label: {
+                    Label("Overloaded", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+                .accessibilityHint("Shows what could give today")
+            }
             if !calendar.isDateInToday(selectedDate) {
                 Button("Today") {
                     withAnimation(.snappy) { selectedDate = calendar.startOfDay(for: .now) }
@@ -117,6 +130,18 @@ struct TimelineScreen: View {
                 .padding(.vertical, 6)
                 .background(Color.brand.opacity(0.1), in: Capsule())
             }
+            Button {
+                AppState.shared.commandListens = true
+                AppState.shared.showCommands = true
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.brand)
+                    .frame(width: 36, height: 36)
+                    .background(Color.brand.opacity(0.12), in: Circle())
+            }
+            .accessibilityLabel("Ask or tell Tradeoff")
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
         }
         .padding(.horizontal, 22)
         .padding(.top, 14)

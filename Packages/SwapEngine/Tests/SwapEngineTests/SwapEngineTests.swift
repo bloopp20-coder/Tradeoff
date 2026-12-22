@@ -814,6 +814,9 @@ struct ImportanceTests {
 
     @Test func unsureMeansRemindOnce() {
         #expect(level("Guitar practice", "other") == .normal)
+        // Only this "nothing marks it" case is left for the on-device model to break the tie.
+        #expect(!ImportanceRules.evaluate(ImportanceSignals(title: "Guitar practice", categoryID: "other")).isSignalled)
+        #expect(ImportanceRules.evaluate(ImportanceSignals(title: "Physics", categoryID: "class")).isSignalled)
     }
 
     @Test func signalsRaiseToImportantButNotCritical() {
@@ -840,5 +843,117 @@ struct ImportanceTests {
         #expect(ImportanceRules.suggestsFixed(title: "Biology test", categoryID: "study"))
         #expect(ImportanceRules.suggestsFixed(title: "Lecture", categoryID: "class"))
         #expect(!ImportanceRules.suggestsFixed(title: "Gym", categoryID: "exercise"))
+    }
+}
+
+@Suite("Commands")
+struct CommandTests {
+    // A Wednesday (weekday 4).
+    let parser = CommandParser(todayWeekday: 4)
+
+    @Test func movesToTomorrowEvening() {
+        #expect(parser.parse("Move gym to tomorrow at 6") ==
+                .move(target: "gym", day: 1, time: SpokenTime(minute: 18 * 60)))
+    }
+
+    @Test func addsWithDayTimeAndLength() {
+        #expect(parser.parse("add gym tomorrow at 6 for an hour") ==
+                .add(title: "gym", day: 1, time: SpokenTime(minute: 18 * 60), duration: 60))
+        #expect(parser.parse("Add homework on Friday at 4:30pm for 90 minutes") ==
+                .add(title: "homework", day: 2, time: SpokenTime(minute: 16 * 60 + 30), duration: 90))
+        #expect(parser.parse("schedule a call with dana for half an hour") ==
+                .add(title: "call with dana", day: nil, time: nil, duration: 30))
+        #expect(parser.parse("add read") == .add(title: "read", day: nil, time: nil, duration: nil))
+    }
+
+    @Test func morningHoursCanBeEvening() {
+        guard case .move(let target, nil, let time?) = parser.parse("move guitar to 8") else {
+            Issue.record("not a move"); return
+        }
+        #expect(target == "guitar")
+        #expect(time == SpokenTime(minute: 8 * 60, isAmbiguous: true))
+        #expect(time.resolved(after: 10 * 60) == 20 * 60)   // 8:00 has passed, so 20:00
+        #expect(time.resolved(after: 7 * 60) == 8 * 60)
+        #expect(parser.parse("move run to 7am") == .move(target: "run", day: nil, time: SpokenTime(minute: 7 * 60)))
+        #expect(parser.parse("move run to 18:15") == .move(target: "run", day: nil, time: SpokenTime(minute: 18 * 60 + 15)))
+    }
+
+    @Test func cancelsAndAsks() {
+        #expect(parser.parse("Cancel guitar") == .cancel(target: "guitar", day: nil))
+        #expect(parser.parse("delete my dentist tomorrow") == .cancel(target: "dentist", day: 1))
+        #expect(parser.parse("When's my test?") == .whenIs(target: "test"))
+        #expect(parser.parse("what time is the physics class") == .whenIs(target: "physics class"))
+        #expect(parser.parse("Am I free at 6?") == .freeAt(day: nil, time: SpokenTime(minute: 18 * 60)))
+        #expect(parser.parse("am i free tomorrow morning at 9") == .freeAt(day: 1, time: SpokenTime(minute: 9 * 60)))
+        #expect(parser.parse("What's next?") == .next)
+    }
+
+    @Test func weekdaysCountFromToday() {
+        #expect(parser.parse("move gym to monday") == .move(target: "gym", day: 5, time: nil))
+        #expect(parser.parse("move gym to next wednesday") == .move(target: "gym", day: 7, time: nil))
+    }
+
+    @Test func nonsenseIsUnknown() {
+        #expect(parser.parse("hello there") == .unknown)
+        #expect(parser.parse("move gym") == .unknown)
+        #expect(parser.parse("") == .unknown)
+    }
+}
+
+@Suite("Overload")
+struct OverloadTests {
+    func block(_ id: String, _ start: Int, _ length: Int, hard: Bool = false, priority: Int = 5,
+               category: String = "other") -> Block {
+        Block(id: id, title: id.capitalized, categoryID: category, start: start * 60, duration: length,
+              isHard: hard, priority: priority)
+    }
+
+    @Test func aDayThatFitsIsFine() {
+        let day = Day(blocks: [block("gym", 18, 60), block("reading", 20, 30)], endOfDay: 23 * 60)
+        #expect(OverloadAdvisor.check(.init(today: day, now: 17 * 60)) == nil)
+    }
+
+    @Test func aFullDaySuggestsMovingTheLeastImportant() throws {
+        // 16:00–23:00 is 7 hours. A 3-hour exam that can't move, plus 4.5 hours of flexible work.
+        let day = Day(blocks: [
+            block("exam", 16, 180, priority: 9),
+            block("gym", 19, 60, priority: 5, category: "exercise"),
+            block("homework", 20, 120, priority: 7),
+            block("project", 21, 90, priority: 7),
+        ], endOfDay: 23 * 60)
+        let tomorrow = Day(blocks: [block("class", 8, 240, hard: true)], endOfDay: 23 * 60)
+        let report = try #require(OverloadAdvisor.check(.init(today: day, now: 16 * 60, protectedIDs: ["exam"],
+                                                               laterDays: [tomorrow])))
+        #expect(report.excess == 270 + 20 - 240)
+        let first = try #require(report.options.first)
+        #expect(first.blockID == "gym")
+        #expect(first.kind == .move(dayOffset: 1, start: 19 * 60))
+        // A test is never offered.
+        #expect(!report.options.contains { $0.blockID == "exam" })
+    }
+
+    @Test func fixedAndProtectedTasksAreNeverCandidates() {
+        let day = Day(blocks: [block("class", 9, 600, hard: true), block("exam", 19, 240, priority: 9)],
+                      endOfDay: 23 * 60)
+        let report = OverloadAdvisor.check(.init(today: day, now: 9 * 60, protectedIDs: ["exam"]))
+        #expect(report == nil)
+    }
+
+    @Test func shorteningTakesJustEnough() throws {
+        // 21:00–23:00 is 120 min free; guitar (90) + reading (60) need 150, so 30 too many.
+        let day = Day(blocks: [block("guitar", 21, 90), block("reading", 22, 60, priority: 7)], endOfDay: 23 * 60)
+        let report = try #require(OverloadAdvisor.check(.init(today: day, now: 21 * 60, breakMinutes: 0)))
+        #expect(report.excess == 30)
+        #expect(report.options.contains { $0.blockID == "guitar" && $0.kind == .shorten(to: 60) })
+        #expect(report.options.last?.kind == .drop && report.options.last?.blockID == "guitar")
+    }
+
+    @Test func whatYouPickedBeforeGoesFirst() throws {
+        let day = Day(blocks: [block("gym", 20, 120, category: "exercise"), block("tv", 21, 120)], endOfDay: 23 * 60)
+        let tomorrow = Day(blocks: [], endOfDay: 23 * 60)
+        let input = OverloadAdvisor.Input(today: day, now: 20 * 60, laterDays: [tomorrow],
+                                          preference: ["exercise|drop": 3, "other|drop": 3])
+        let report = try #require(OverloadAdvisor.check(input))
+        #expect(report.options.first?.kind == .drop)
     }
 }

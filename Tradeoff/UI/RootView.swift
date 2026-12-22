@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import SwapEngine
 
 enum AppTab: Hashable {
     case timeline, routines, history, settings
@@ -85,10 +86,25 @@ struct RootView: View {
         .sheet(item: reviewBinding) { target in
             ReviewSheet(dayKey: target.id)
         }
-        .sheet(item: checkInBinding) { target in
+        .sheet(item: checkInBinding, onDismiss: {
+            // The next natural moment to ask about an overloaded day.
+            OverloadService.checkInClosed(in: context)
+        }) { target in
             CheckInSheetLoader(id: target.id, asksFirst: !appState.checkInSkipsQuestion)
                 .presentationDetents([.large])
                 .interactiveDismissDisabled()   // it has to be answered
+        }
+        .sheet(isPresented: Binding(get: { appState.showCommands }, set: { appState.showCommands = $0 }), onDismiss: {
+            // A command may have filled the day: ask about it now rather than at the next 30-second tick.
+            OverloadService.check(in: context, canAsk: canAskOverload)
+        }) {
+            CommandSheet(listensAtOnce: appState.commandListens)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(item: Binding(get: { appState.overload.map(OverloadTarget.init) },
+                             set: { if $0 == nil { appState.overload = nil } })) { target in
+            OverloadSheet(report: target.report)
+                .presentationDetents([.large])
         }
         .task {
             // Permissions are asked on the onboarding screens, with the reason for each.
@@ -98,6 +114,7 @@ struct RootView: View {
             while !Task.isCancelled {
                 moveMissedTasks()
                 askAboutCurrentTask()
+                OverloadService.check(in: context, canAsk: canAskOverload)
                 if scenePhase == .active { WidgetBridge.refreshLiveActivity(in: context) }
                 try? await Task.sleep(for: .seconds(30))
             }
@@ -145,8 +162,10 @@ struct RootView: View {
     /// "Not yet" snoozes it for 10 minutes, then it asks again.
     private func askAboutCurrentTask() {
         let on = UserDefaults.standard.object(forKey: "checkInsOn") as? Bool ?? true
+        // iOS drops a sheet asked for while another is showing, and the check-in would then be stuck
+        // "open" without ever appearing. So only ask when nothing else is on screen.
         guard on, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
-              appState.reviewDayKey == nil else { return }
+              appState.reviewDayKey == nil, !appState.showCommands, appState.overload == nil else { return }
         if let missed = CheckInService.missedTasks(in: context).first {
             appState.checkInSkipsQuestion = false
             appState.checkInListensAtOnce = false
@@ -171,7 +190,14 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             NotificationScheduler.reschedule(in: context)
+            OverloadService.check(in: context, canAsk: canAskOverload)
         }
+    }
+
+    /// Only when nothing else is on screen: no editor, check-in, review or command sheet.
+    private var canAskOverload: Bool {
+        onboarded && scenePhase == .active && router.request == nil && appState.checkInTaskID == nil
+            && appState.reviewDayKey == nil && !appState.showCommands
     }
 
     @ViewBuilder
@@ -287,6 +313,11 @@ struct BottomBar: View {
         .accessibilityLabel(title)
         .sensoryFeedback(.selection, trigger: tab)
     }
+}
+
+struct OverloadTarget: Identifiable {
+    let report: OverloadAdvisor.Report
+    var id: Int { report.hashValue }
 }
 
 /// Fetches the task for the check-in sheet; closes itself if the task is gone.

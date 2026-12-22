@@ -48,6 +48,11 @@ enum ImportanceService {
             return Decision(level: rule.level, reason: "you asked: \(rule.level.promise.lowercased()) for \(rule.label)",
                             isAutomatic: false)
         }
+        // Nothing in the rules marks it either way: the on-device model's earlier answer, if any.
+        if auto.level == .normal, !auto.isSignalled, let guess = ImportanceTieBreaker.level(for: titleKey) {
+            return Decision(level: guess, reason: guess == .important ? "it sounds like something that matters"
+                                                                      : "it sounds low-stakes", isAutomatic: true)
+        }
         return Decision(level: auto.level, reason: auto.reason, isAutomatic: true)
     }
 
@@ -63,6 +68,9 @@ enum ImportanceService {
         var changed = false
         for item in items {
             let d = decide(for: item, rules: rules, now: now)
+            if d.isAutomatic, d.level == .normal, item.calendarEventID == nil {
+                ImportanceTieBreaker.enqueue(normalized(item.title))
+            }
             if item.levelRaw != d.level.rawValue { item.levelRaw = d.level.rawValue; changed = true }
             if item.levelReason != d.reason { item.levelReason = d.reason; changed = true }
             if item.priority != d.level.enginePriority { item.priority = d.level.enginePriority; changed = true }
