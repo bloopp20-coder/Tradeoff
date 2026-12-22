@@ -4,14 +4,27 @@ An hourly Claude cloud task reads new Gmail and keeps the **Tradeoff** Google Ca
 Tradeoff on the iPhone then picks the events up through Calendar sync (Phase 4) and asks you about
 anything the task wasn't allowed to do (Phase 6).
 
+## Status
+
+Created on 22 Dec 2026 as the cloud scheduled task **"Tradeoff: Gmail → calendar"**: hourly at :48
+(Asia/Jerusalem), Sonnet 5.5, connectors limited to Gmail and Google Calendar. Manage, pause or delete it at
+https://claude.ai/code/routines/trig_011VgB3HvqEi28MVCVSSMKDz
+
+The live task finds the calendar by name on every run (STEP 0 below) instead of using a pasted ID, and does
+nothing at all until exactly one calendar named "Tradeoff" exists.
+
 ## Setup (once)
 
-1. On calendar.google.com, create a calendar named **Tradeoff** with time zone **Asia/Jerusalem**.
-2. Open its settings › *Integrate calendar* › copy the **Calendar ID** (looks like `abc123…@group.calendar.google.com`).
-3. In Gmail, create the labels **Tradeoff/Seen** and **Tradeoff/Reply waiting**.
-4. Create a scheduled task (hourly) with the Gmail and Google Calendar connectors, and paste the
-   instructions below with `<TRADEOFF_CALENDAR_ID>` replaced.
-5. On the iPhone, link the same calendar in Tradeoff › Settings › Connections.
+1. On calendar.google.com, create a calendar named exactly **Tradeoff** with time zone **Asia/Jerusalem**.
+2. In Gmail, create the labels **Tradeoff/Seen** and **Tradeoff/Reply waiting** (the task may create them itself).
+3. On the iPhone, link the same calendar in Tradeoff › Settings › Connections.
+
+The live prompt is the text below with this added after the first line, and `<TRADEOFF_CALENDAR_ID>` read as
+that calendar's id:
+
+    STEP 0 - Find the calendar: call list_calendars and take the calendar whose name (summary) is exactly
+      "Tradeoff". If there is no such calendar, or more than one, STOP: do nothing else (do not read or label
+      mail) and finish with "No single Tradeoff calendar found."
 
 ## Instructions (paste as the task's prompt)
 
