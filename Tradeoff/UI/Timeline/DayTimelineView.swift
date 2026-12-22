@@ -48,7 +48,7 @@ struct DayTimelineView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let now = Calendar.current.isDate(context.date, inSameDayAs: date)
+            let now = AppClock.calendar.isDate(context.date, inSameDayAs: date)
                 ? TimeFormat.minuteOfDay(context.date) : nil
             ScrollView {
                 Group {

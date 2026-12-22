@@ -134,20 +134,24 @@ enum TimeFormat {
     }
 
     static func minuteOfDay(_ date: Date) -> Int {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        WallClock.minute(of: date, zoneID: AppClock.zoneID)
     }
+}
+
+/// The time zone every task's clock time is in. Asia/Jerusalem unless changed.
+enum AppClock {
+    static let zoneKey = "homeTimeZone"
+    static var zoneID: String { UserDefaults.standard.string(forKey: zoneKey) ?? WallClock.defaultZoneID }
+    /// Use this, not `Calendar.current`, for anything about task days and times.
+    static var calendar: Calendar { WallClock.calendar(zoneID) }
 }
 
 enum DayKey {
     static func key(for date: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        WallClock.key(for: date, zoneID: AppClock.zoneID)
     }
 
     static func date(from key: String) -> Date? {
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        WallClock.dayStart(key, zoneID: AppClock.zoneID)
     }
 }

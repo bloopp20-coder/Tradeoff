@@ -1,9 +1,11 @@
 import Foundation
 import SwiftData
 import UserNotifications
+import SwapEngine
 
 /// Local notifications only. iOS keeps at most 64 pending per app, so we always rebuild the
-/// near-future set from the database: reminders plus a "did you start?" check-in per task.
+/// near-future set from the database. How many reminders and follow-ups a task gets depends on its
+/// level (`ImportanceService`): Quiet tasks get none, Critical ones get several and break through Focus.
 @MainActor
 enum NotificationScheduler {
     static let checkInCategory = "CHECK_IN"
@@ -15,6 +17,8 @@ enum NotificationScheduler {
     private static let center = UNUserNotificationCenter.current()
 
     static let snoozeAction = "SNOOZE"
+    static let stopRemindingAction = "STOP_REMINDING"
+    static let reminderCategory = "REMINDER"
     static let autoMoveKey = "autoMoveMissed"
     /// Minutes after the grace period at which the nudges repeat if the task still hasn't started.
     static let nudgeSteps = [0, 15, 30]
@@ -27,11 +31,16 @@ enum NotificationScheduler {
         let other = UNNotificationAction(identifier: somethingElseAction, title: "Doing something else…",
                                          options: [.foreground],
                                          icon: UNNotificationActionIcon(systemImageName: "arrow.left.arrow.right"))
-        let checkIn = UNNotificationCategory(identifier: checkInCategory, actions: [start, snooze, other],
+        let stop = UNNotificationAction(identifier: stopRemindingAction, title: "Stop reminding me about this",
+                                        options: [.destructive],
+                                        icon: UNNotificationActionIcon(systemImageName: "bell.slash"))
+        let checkIn = UNNotificationCategory(identifier: checkInCategory, actions: [start, snooze, other, stop],
                                              intentIdentifiers: [], options: [])
+        let reminder = UNNotificationCategory(identifier: reminderCategory, actions: [stop],
+                                              intentIdentifiers: [], options: [])
         let review = UNNotificationCategory(identifier: EveningReview.category, actions: [],
                                             intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, review])
+        center.setNotificationCategories([checkIn, reminder, review])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -51,22 +60,25 @@ enum NotificationScheduler {
         let grace = defaults.object(forKey: "graceMinutes") as? Int ?? 10
 
         let now = Date.now
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
-        let days = [today, calendar.date(byAdding: .day, value: 1, to: today)!]
-        let keys = days.map(DayKey.key(for:))
+        let todayKey = DayKey.key(for: now)
+        let keys = [todayKey, WallClock.key(todayKey, plusDays: 1, zoneID: AppClock.zoneID) ?? todayKey]
 
-        let descriptor = FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) })
-        let items = (try? context.fetch(descriptor)) ?? []
+        // Levels for the coming week (the alarms look 7 days ahead), written before anything is scheduled.
+        let week = (0..<7).compactMap { WallClock.key(todayKey, plusDays: $0, zoneID: AppClock.zoneID) }
+        let weekItems = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { week.contains($0.dayKey) }))) ?? []
+        ImportanceService.refresh(weekItems, in: context, now: now)
+        let items = weekItems.filter { keys.contains($0.dayKey) }
+        let alarmsRing = AlarmScheduler.isActive
 
         var requests: [(Date, UNNotificationRequest)] = []
         for item in items where item.status == .planned && item.calendarEventID == nil {
-            guard let dayStart = DayKey.date(from: item.dayKey) else { continue }
-            let start = dayStart.addingTimeInterval(TimeInterval(item.start * 60))
+            guard let start = item.startDate else { continue }
             let range = TimeFormat.range(item.start, item.end)
+            // An Alarm-level task rings as an alarm. If alarms are off, it's reminded like a Critical task.
+            let level: ImportanceLevel = item.level == .alarm && !alarmsRing ? .critical : item.level
 
             if remindersOn {
-                for offset in Set(item.reminderOffsets) {
+                for offset in level.leadMinutes {
                     let fire = start.addingTimeInterval(TimeInterval(-offset * 60))
                     guard fire > now else { continue }
                     let content = UNMutableNotificationContent()
@@ -74,25 +86,30 @@ enum NotificationScheduler {
                         : "\(item.title) in \(TimeFormat.duration(offset))"
                     content.body = range
                     content.sound = .default
+                    content.categoryIdentifier = reminderCategory
                     content.userInfo = [taskIDKey: item.id.uuidString]
                     content.threadIdentifier = item.dayKey
+                    content.interruptionLevel = level >= .critical ? .timeSensitive : .active
                     requests.append((fire, request("remind-\(item.id)-\(offset)", content, fire)))
                 }
             }
 
-            // Nudge to start, a few times, while the task is still running.
-            if checkInsOn {
-                for fire in nudgeTimes(for: item, start: start, grace: grace) where fire > now {
-                    let content = nudgeContent(for: item, at: fire, start: start, isLast: fire == nudgeTimes(for: item, start: start, grace: grace).last)
+            // "Did you start?" follow-ups, as many as the level allows, while the task is still running.
+            if checkInsOn && level.followUps > 0 {
+                let times = nudgeTimes(for: item, start: start, grace: grace, count: level.followUps)
+                for fire in times where fire > now {
+                    let content = nudgeContent(for: item, at: fire, start: start, isLast: fire == times.last)
                     content.categoryIdentifier = checkInCategory
                     content.userInfo = [taskIDKey: item.id.uuidString]
                     content.threadIdentifier = "nudge-\(item.id)"
-                    content.interruptionLevel = .active
+                    content.interruptionLevel = level >= .critical ? .timeSensitive : .active
                     let stamp = Int(fire.timeIntervalSince1970)
                     requests.append((fire, request("nudge-\(item.id)-\(stamp)", content, fire)))
                 }
             }
         }
+
+        AlarmScheduler.sync(in: context, now: now)
 
         for key in keys {
             if let review = EveningReview.request(dayKey: key, items: items.filter { $0.dayKey == key }, now: now) {
@@ -108,11 +125,22 @@ enum NotificationScheduler {
         }
     }
 
-    /// When to nudge: after the grace period, then every 15 min, while at least 5 min of the task is left.
+    /// When to nudge: after the grace period, then every 15 min (up to `count`), while at least 5 min of the task is left.
     /// A snooze replaces the nudges before it with one at the snooze time.
-    private static func nudgeTimes(for item: TaskItem, start: Date, grace: Int) -> [Date] {
+    /// A silent note that confirms what you just asked for from a notification (there's no screen to show it on).
+    static func confirm(_ message: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Tradeoff"
+        content.body = message
+        content.interruptionLevel = .passive
+        let request = UNNotificationRequest(identifier: "confirm-\(UUID())", content: content,
+                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    private static func nudgeTimes(for item: TaskItem, start: Date, grace: Int, count: Int) -> [Date] {
         let end = start.addingTimeInterval(TimeInterval(item.duration * 60))
-        var times = nudgeSteps.map { start.addingTimeInterval(TimeInterval((grace + $0) * 60)) }
+        var times = nudgeSteps.prefix(count).map { start.addingTimeInterval(TimeInterval((grace + $0) * 60)) }
         if let until = AppState.shared.snoozedUntil[item.id] {
             times = times.filter { $0 > until } + [until]
         }

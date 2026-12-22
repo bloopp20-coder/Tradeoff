@@ -23,7 +23,7 @@ enum Patterns {
     }
 
     static func cards(events: [HistoryEvent], tasks: [TaskItem], now: Date = .now) -> [Card] {
-        let since = Calendar.current.date(byAdding: .day, value: -lookbackDays, to: now) ?? now
+        let since = AppClock.calendar.date(byAdding: .day, value: -lookbackDays, to: now) ?? now
         let starts = Dictionary(tasks.map { ($0.id, $0.start) }, uniquingKeysWith: { a, _ in a })
         let facts: [HistoryFact] = events.reversed().compactMap { event in
             guard event.date >= since, let taskID = event.taskID, event.kind.isHit || event.kind.isMiss else { return nil }
@@ -66,7 +66,7 @@ enum Patterns {
     }
 
     private static func tomorrowKey(_ now: Date) -> String {
-        DayKey.key(for: Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now)
+        DayKey.key(for: AppClock.calendar.date(byAdding: .day, value: 1, to: now) ?? now)
     }
 
     /// "Plan tomorrow's Exercise in the morning": moves tomorrow's flexible tasks of that kind

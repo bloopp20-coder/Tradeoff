@@ -1,4 +1,5 @@
 import Foundation
+import SwapEngine
 import SwiftData
 import UserNotifications
 
@@ -44,8 +45,8 @@ enum EveningReview {
     /// The notification at Wind down. Tapping it opens the review.
     static func request(dayKey: String, items: [TaskItem], now: Date) -> (Date, UNNotificationRequest)? {
         guard isOn, !isReviewed(dayKey), items.contains(where: { !$0.isHard }),
-              let day = DayKey.date(from: dayKey) else { return nil }
-        let fire = day.addingTimeInterval(TimeInterval(minute(for: items) * 60))
+              let fire = WallClock.date(dayKey: dayKey, minute: minute(for: items), zoneID: AppClock.zoneID)
+        else { return nil }
         guard fire > now else { return nil }
         let content = UNMutableNotificationContent()
         content.title = "How did today go?"

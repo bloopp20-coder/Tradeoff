@@ -102,8 +102,8 @@ struct OnboardingView: View {
                         calendarGranted = await CalendarSync.requestAccess()
                         showCalendar = calendarGranted == true
                         if showCalendar {
-                            let today = Calendar.current.startOfDay(for: .now)
-                            let days = (-7..<21).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
+                            let today = AppClock.calendar.startOfDay(for: .now)
+                            let days = (-7..<21).compactMap { AppClock.calendar.date(byAdding: .day, value: $0, to: today) }
                             CalendarSync.sync(days: days, in: context)
                             try? context.save()
                         }

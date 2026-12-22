@@ -124,7 +124,7 @@ enum CheckInService {
     private static func commit(after: [Block], tomorrow: [Block], dayKey: String, summary: String,
                                postponed: Set<String>, history: [HistoryNote] = [], in context: ModelContext,
                                note: (Block, Bool) -> String?) -> CheckInRecord {
-        let tomorrowKey = DayKey.key(for: Calendar.current.date(byAdding: .day, value: 1,
+        let tomorrowKey = DayKey.key(for: AppClock.calendar.date(byAdding: .day, value: 1,
                                                                  to: DayKey.date(from: dayKey) ?? .now)!)
         let todayItems = items(on: dayKey, in: context)
         let snapshot = (todayItems + items(on: tomorrowKey, in: context)).map(TaskSnapshot.init)
@@ -186,7 +186,7 @@ enum CheckInService {
     static func moveToTomorrow(_ chosen: [TaskItem], from dayKey: String, in context: ModelContext)
         -> (record: CheckInRecord?, unplaced: [TaskItem]) {
         guard !chosen.isEmpty, let day = DayKey.date(from: dayKey),
-              let next = Calendar.current.date(byAdding: .day, value: 1, to: day) else { return (nil, chosen) }
+              let next = AppClock.calendar.date(byAdding: .day, value: 1, to: day) else { return (nil, chosen) }
         // Make tomorrow's routine tasks (Wake up, …) first, so moved tasks fit around them.
         RoutineApplier.ensureMaterialized(next, in: context)
         let tomorrowItems = items(on: DayKey.key(for: next), in: context)

@@ -13,7 +13,7 @@ enum RoutineApplier {
         let existing = FetchDescriptor<DayRecord>(predicate: #Predicate { $0.dayKey == key })
         if ((try? context.fetchCount(existing)) ?? 0) > 0 { return }
 
-        let weekday = Calendar.current.component(.weekday, from: date)
+        let weekday = AppClock.calendar.component(.weekday, from: date)
         for routine in allRoutines(context) where routine.isActive && routine.weekdays.contains(weekday) {
             for block in routine.blocks {
                 context.insert(TaskItem(dayKey: key, draft: block, routineID: routine.id))
@@ -42,7 +42,7 @@ enum RoutineApplier {
         let records = ((try? context.fetch(FetchDescriptor<DayRecord>())) ?? []).filter { $0.dayKey >= today }
         for record in records {
             guard let date = DayKey.date(from: record.dayKey),
-                  routine.weekdays.contains(Calendar.current.component(.weekday, from: date)) else { continue }
+                  routine.weekdays.contains(AppClock.calendar.component(.weekday, from: date)) else { continue }
             for block in routine.blocks {
                 let alreadyThere = kept.contains { $0.dayKey == record.dayKey && $0.routineBlockID == block.id }
                 if !alreadyThere {

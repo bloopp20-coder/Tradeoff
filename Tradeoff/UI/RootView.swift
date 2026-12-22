@@ -38,7 +38,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: AppTab = .timeline
     @AppStorage("onboarded") private var onboarded = false
-    @State private var selectedDate = Calendar.current.startOfDay(for: .now)
+    @State private var selectedDate = AppClock.calendar.startOfDay(for: .now)
     @State private var router = EditorRouter()
     @State private var appState = AppState.shared
     @State private var rescheduleTask: Task<Void, Never>?
@@ -226,7 +226,7 @@ struct RootView: View {
 
     /// Next round quarter-hour today, or 9:00 on other days.
     private func suggestedStart() -> Int {
-        guard Calendar.current.isDateInToday(selectedDate) else { return 9 * 60 }
+        guard AppClock.calendar.isDateInToday(selectedDate) else { return 9 * 60 }
         let now = TimeFormat.minuteOfDay(.now)
         return min(((now + 14) / 15) * 15, 23 * 60 + 45)
     }

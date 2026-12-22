@@ -10,7 +10,7 @@ struct HistoryScreen: View {
     @State private var fixed: [String: String] = [:]
     @Environment(\.modelContext) private var context
 
-    private let calendar = Calendar.current
+    private let calendar = AppClock.calendar
 
     private var week: DateInterval {
         let base = calendar.date(byAdding: .weekOfYear, value: weekOffset, to: .now) ?? .now

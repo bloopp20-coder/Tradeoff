@@ -7,7 +7,9 @@ struct SettingsScreen: View {
     @AppStorage("endOfDay") private var endOfDay = 23 * 60
     @AppStorage("graceMinutes") private var graceMinutes = 10
     @AppStorage("remindersOn") private var remindersOn = true
-    @AppStorage("remindBefore") private var remindBefore = 5
+    @AppStorage(AlarmScheduler.settingKey) private var wakeAlarm = false
+    @State private var alarmDenied = false
+    @Query(sort: \ReminderRule.createdAt) private var learnedRules: [ReminderRule]
     @AppStorage("checkInsOn") private var checkInsOn = true
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
@@ -47,13 +49,28 @@ struct SettingsScreen: View {
                         }
                     }
                     Toggle("Reminders", isOn: $remindersOn)
-                    if remindersOn {
-                        Picker("New tasks remind me", selection: $remindBefore) {
-                            Text("At start only").tag(0)
-                            Text("5 min before").tag(5)
-                            Text("10 min before").tag(10)
-                            Text("15 min before").tag(15)
-                            Text("30 min before").tag(30)
+                    Toggle(isOn: Binding(get: { wakeAlarm }, set: { on in
+                        if on {
+                            Task {
+                                let granted = await AlarmScheduler.requestAccess()
+                                wakeAlarm = granted
+                                alarmDenied = !granted
+                            }
+                        } else {
+                            wakeAlarm = false
+                        }
+                    })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Wake-up alarm")
+                            Text("A real alarm for Wake up. Rings in silent mode and Focus.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if alarmDenied {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: {
+                            Label("Alarms are blocked. Allow them in Settings", systemImage: "alarm.waves.left.and.right")
                         }
                     }
                     Toggle("Nudge me to start", isOn: $checkInsOn)
@@ -61,7 +78,26 @@ struct SettingsScreen: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("If a task hasn't started \(graceMinutes) min in, you get a nudge with Start now, then up to two more, 15 min apart. A task that runs out without starting moves to your next free slot by itself, and you can undo that.")
+                    Text("Tradeoff decides how much to remind you about each task, and shows why when you open it. Exams and tests: 30 and 10 min before, at the start, and up to 3 nudges if you haven't started. Classes, meetings and fixed tasks: at the start and one nudge. Most tasks: once. Sleep, free time and meals: never. To change one, open it and tap its reminder line, or hold a notification and tap “Stop reminding me about this”.")
+                }
+
+                if !learnedRules.isEmpty {
+                    Section {
+                        ForEach(learnedRules) { rule in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rule.scope == "category" ? "All \(rule.label) tasks" : rule.label)
+                                Text(rule.level.promise).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .onDelete { offsets in
+                            offsets.map { learnedRules[$0] }.forEach(context.delete)
+                            try? context.save()
+                        }
+                    } header: {
+                        Text("What you taught Tradeoff")
+                    } footer: {
+                        Text("Swipe left to forget one. Exams and your wake-up are never silenced by a rule about a whole category.")
+                    }
                 }
 
                 Section {
@@ -161,13 +197,13 @@ struct SettingsScreen: View {
             .navigationTitle("Settings")
             .task(id: scenePhase) { permission = await NotificationScheduler.authorizationStatus() }
             .task { hasSampleHistory = SampleHistory.exists(in: context) }
-            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity, eveningReview]) { NotificationScheduler.reschedule(in: context) }
+            .onChange(of: [remindersOn, checkInsOn, autoMove, liveActivity, eveningReview, wakeAlarm]) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: graceMinutes) { NotificationScheduler.reschedule(in: context) }
             .onChange(of: showCalendar) { _, on in
                 Task {
                     if on { calendarDenied = !(await CalendarSync.requestAccess()) }
-                    let today = Calendar.current.startOfDay(for: .now)
-                    let days = (-7..<21).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
+                    let today = AppClock.calendar.startOfDay(for: .now)
+                    let days = (-7..<21).compactMap { AppClock.calendar.date(byAdding: .day, value: $0, to: today) }
                     CalendarSync.sync(days: days, in: context)
                     try? context.save()
                 }
@@ -184,7 +220,8 @@ struct SettingsScreen: View {
         RoutineApplier.ensureMaterialized(.now, in: context)
         let homework = TaskDraft(title: "Homework", icon: "pencil",
                                  colorName: CategoryStyle.color(for: "study").rawValue,
-                                 start: max(0, now - graceMinutes - 5), duration: 60, categoryID: "study")
+                                 start: max(0, now - graceMinutes - 5), duration: 60, categoryID: "study",
+                                 importanceOverride: .important)
         let item = TaskItem(dayKey: key, draft: homework)
         context.insert(item)
         if now < 20 * 60 {

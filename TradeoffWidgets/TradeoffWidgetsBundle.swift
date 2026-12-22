@@ -6,14 +6,12 @@ struct TradeoffWidgetsBundle: WidgetBundle {
     var body: some Widget {
         TodayWidget()
         TaskLiveActivity()
-        if #available(iOS 18.0, *) {
-            StartTaskControl()
-        }
+        WakeAlarmLiveActivity()
+        StartTaskControl()
     }
 }
 
 /// Control Center / Lock Screen / Action button: one press marks the task that's on now as started.
-@available(iOS 18.0, *)
 struct StartTaskControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "StartTaskControl") {

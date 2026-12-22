@@ -151,7 +151,7 @@ struct WeekStrip: View {
     }
 
     private func dayCell(_ day: Date) -> some View {
-        let cal = Calendar.current
+        let cal = AppClock.calendar
         let isSelected = cal.isDate(day, inSameDayAs: selectedDate)
         let isToday = cal.isDateInToday(day)
         let key = DayKey.key(for: day)

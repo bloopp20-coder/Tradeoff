@@ -33,7 +33,7 @@ enum CalendarSync {
             return
         }
 
-        let calendar = Calendar.current
+        let calendar = AppClock.calendar
         let start = calendar.startOfDay(for: first)
         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) ?? last
         let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))

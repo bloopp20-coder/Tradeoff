@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import SwapEngine
 
 /// How often a task comes back. Saved as a routine.
@@ -22,7 +23,7 @@ enum RepeatRule: Hashable, CaseIterable {
         case .everyDay: Array(1...7)
         case .weekdays: [2, 3, 4, 5, 6]
         case .weekends: [1, 7]
-        case .weekly: [Calendar.current.component(.weekday, from: date)]
+        case .weekly: [AppClock.calendar.component(.weekday, from: date)]
         }
     }
 }
@@ -54,6 +55,10 @@ struct TaskEditorSheet: View {
     @State private var newSubtask = ""
     @State private var isSuggesting = false
     @State private var suggestError: String?
+    @State private var fixedTouched = false
+    @State private var fixedSuggested = false
+    @Query private var rules: [ReminderRule]
+    @AppStorage(AlarmScheduler.settingKey) private var alarmsOn = false
 
     private enum Field: Hashable { case title, newSubtask, notes, subtask(UUID) }
 
@@ -75,6 +80,7 @@ struct TaskEditorSheet: View {
         self.onDuplicate = onDuplicate
         self.onRepeat = onRepeat
         _iconTouched = State(initialValue: !isNew)
+        _fixedTouched = State(initialValue: !isNew)
     }
 
     private var tint: Color { draft.color.color }
@@ -89,7 +95,7 @@ struct TaskEditorSheet: View {
                     notesCard
                     categorySection
                     colorSection
-                    priorityCard
+                    deadlineCard
                     if (showsDate && onRepeat != nil) || isRoutineTask { repeatCard }
                     if !activityLog.isEmpty { logCard }
                     actions
@@ -153,11 +159,10 @@ struct TaskEditorSheet: View {
         .animation(.snappy, value: draft.colorName)
     }
 
-    // MARK: When: date, time, duration, alerts
+    // MARK: When: date, time, duration, reminders
 
     private let quickDurations = [15, 30, 45, 60, 90]
     private let moreDurations = [5, 10, 20, 120, 150, 180, 240]
-    private let alertChoices = [0, 5, 10, 15, 30, 60]
 
     private var whenCard: some View {
         card {
@@ -165,7 +170,7 @@ struct TaskEditorSheet: View {
                 row(icon: "calendar") {
                     DatePicker("Date", selection: $date, displayedComponents: .date).labelsHidden()
                     Spacer()
-                    if Calendar.current.isDateInToday(date) { Text("Today").foregroundStyle(.secondary) }
+                    if AppClock.calendar.isDateInToday(date) { Text("Today").foregroundStyle(.secondary) }
                 }
                 divider
             }
@@ -209,37 +214,68 @@ struct TaskEditorSheet: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
             divider
-            Menu {
-                ForEach(alertChoices, id: \.self) { offset in
-                    Button {
-                        if draft.alerts.contains(offset) { draft.alerts.removeAll { $0 == offset } }
-                        else { draft.alerts.append(offset); draft.alerts.sort() }
-                    } label: {
-                        if draft.alerts.contains(offset) {
-                            Label(alertName(offset), systemImage: "checkmark")
-                        } else {
-                            Text(alertName(offset))
-                        }
-                    }
-                }
-            } label: {
-                row(icon: "bell") {
-                    Text(alertSummary).foregroundStyle(.primary).lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.tertiary)
-                }
-            }
-            .menuActionDismissBehavior(.disabled)
+            reminderRow
         }
     }
 
-    private func alertName(_ offset: Int) -> String {
-        offset == 0 ? "At start" : "\(TimeFormat.duration(offset)) before"
+    // MARK: Reminders: Tradeoff decides, you can correct it
+
+    private var decision: ImportanceService.Decision {
+        ImportanceService.decide(title: draft.title, categoryID: draft.categoryID, isFixed: draft.isHard,
+                                 dueDate: draft.dueDate, postponed: postponeCount, override: draft.importanceOverride,
+                                 routineBlockID: (isRoutineTask || !showsDate) ? draft.id : nil, rules: rules)
     }
 
-    private var alertSummary: String {
-        if draft.alerts.isEmpty { return "No alerts" }
-        return draft.alerts.sorted(by: >).map(alertName).joined(separator: ", ")
+    private var reminderRow: some View {
+        let d = decision
+        return VStack(alignment: .leading, spacing: 0) {
+            Menu {
+                Button { draft.importanceOverride = nil } label: {
+                    if draft.importanceOverride == nil { Label("Automatic (recommended)", systemImage: "checkmark") }
+                    else { Text("Automatic (recommended)") }
+                }
+                Divider()
+                ForEach(ImportanceLevel.allCases.reversed(), id: \.self) { level in
+                    Button { choose(level) } label: {
+                        if draft.importanceOverride == level { Label(level.promise, systemImage: "checkmark") }
+                        else { Text(level.promise) }
+                    }
+                }
+            } label: {
+                row(icon: d.level == .alarm ? "alarm" : d.level == .quiet ? "bell.slash" : "bell") {
+                    Text(d.level.promise).foregroundStyle(.primary).lineLimit(1)
+                    Spacer()
+                    Text(d.isAutomatic ? "Auto" : "You chose").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+            Text(reasonLine(d))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .padding(.top, -4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func reasonLine(_ d: ImportanceService.Decision) -> String {
+        guard !draft.title.trimmingCharacters(in: .whitespaces).isEmpty || !d.isAutomatic else {
+            return "Tradeoff picks how much to remind you once you name the task."
+        }
+        var line = "\(d.level.name), because \(d.reason)."
+        if d.level == .alarm && !(alarmsOn && AlarmScheduler.isAuthorized) {
+            line += AlarmScheduler.isDenied
+                ? " Alarms are blocked in iOS Settings, so it's reminded like a Critical task."
+                : " Turn on Wake-up alarm in Settings, or it's reminded like a Critical task."
+        }
+        return line
+    }
+
+    private func choose(_ level: ImportanceLevel) {
+        draft.importanceOverride = level
+        guard level == .alarm, !(alarmsOn && AlarmScheduler.isAuthorized) else { return }
+        Task { alarmsOn = await AlarmScheduler.requestAccess() }
     }
 
     // MARK: Subtasks + notes (one card: a checklist above a note)
@@ -384,37 +420,10 @@ struct TaskEditorSheet: View {
         }
     }
 
-    // MARK: Priority, due date, fixed time
+    // MARK: Due date, fixed time
 
-    private var priorityCard: some View {
-        let effective = AutoPriority.effective(base: draft.priority, auto: draft.autoPriority,
-                                               postponed: postponeCount, due: draft.dueDate)
-        let reason = AutoPriority.reason(postponed: postponeCount, due: draft.dueDate)
-        let raised = draft.autoPriority && effective > draft.priority
-        return card {
-            row(icon: "flag") {
-                Text("Priority")
-                Spacer()
-                Picker("Priority", selection: $draft.priority) {
-                    Text("Low").tag(2)
-                    Text("Normal").tag(5)
-                    Text("High").tag(8)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 190)
-            }
-            divider
-            Toggle(isOn: $draft.autoPriority) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Let Tradeoff adjust priority")
-                    Text(raised ? "Raised by \(effective - draft.priority) because it \(reason ?? "slipped")."
-                                : "Goes up when this keeps slipping or its due date gets close.")
-                        .font(.caption).foregroundStyle(raised ? AnyShapeStyle(Color.brand) : AnyShapeStyle(.secondary))
-                }
-            }
-            .tint(Color.brand)
-            .padding(14)
-            divider
+    private var deadlineCard: some View {
+        card {
             Toggle(isOn: Binding(get: { draft.dueDate != nil },
                                  set: { draft.dueDate = $0 ? (draft.dueDate ?? defaultDue) : nil })) {
                 Label { Text("Due date") } icon: { Image(systemName: "hourglass").foregroundStyle(.secondary) }
@@ -427,11 +436,12 @@ struct TaskEditorSheet: View {
                     .padding(.bottom, 12)
             }
             divider
-            Toggle(isOn: $draft.isHard) {
+            Toggle(isOn: Binding(get: { draft.isHard }, set: { draft.isHard = $0; fixedTouched = true; fixedSuggested = false })) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Fixed time")
-                        Text("Never moved by a swap or replan, like Wake up.")
+                        Text(fixedSuggested ? "Suggested, since it looks like a test or class. Never moved by a swap."
+                                            : "Never moved by a swap or replan, like Wake up.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } icon: { Image(systemName: "lock").foregroundStyle(.secondary) }
@@ -439,10 +449,20 @@ struct TaskEditorSheet: View {
             .tint(Color.brand)
             .padding(14)
         }
+        .onChange(of: draft.title) { suggestFixed() }
+        .onChange(of: draft.categoryID) { suggestFixed() }
+    }
+
+    /// New tests, exams and classes start as Fixed until you touch the switch.
+    private func suggestFixed() {
+        guard !fixedTouched else { return }
+        let suggested = ImportanceRules.suggestsFixed(title: draft.title, categoryID: draft.categoryID)
+        draft.isHard = suggested
+        fixedSuggested = suggested
     }
 
     private var defaultDue: Date {
-        let calendar = Calendar.current
+        let calendar = AppClock.calendar
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: date) ?? date
         return calendar.date(bySettingHour: 23, minute: 0, second: 0, of: tomorrow) ?? tomorrow
     }

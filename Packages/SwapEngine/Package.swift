@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Pure scheduling logic. No UI, no Foundation-only types in the public API,
+// Pure scheduling logic. No UI; Foundation only for dates and time zones (WallClock),
 // no network, no third-party dependencies.
 let package = Package(
     name: "SwapEngine",

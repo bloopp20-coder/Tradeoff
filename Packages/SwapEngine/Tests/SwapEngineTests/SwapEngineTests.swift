@@ -712,3 +712,133 @@ struct InsightTests {
         #expect(InsightFinder.usualSwaps(facts, minSamples: 3) == [.usualSwap(categoryID: "study", insteadID: "free", count: 4)])
     }
 }
+
+// MARK: - Time zones and daylight saving
+
+import Foundation
+
+@Suite("Wall clock")
+struct WallClockTests {
+    let zone = "Asia/Jerusalem"
+
+    /// The days Israel's clocks change in 2027, read from the time-zone database (not hard-coded).
+    func transitions() throws -> (spring: String, autumn: String) {
+        let tz = try #require(TimeZone(identifier: zone))
+        let jan = try #require(ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
+        let first = try #require(tz.nextDaylightSavingTimeTransition(after: jan))
+        let second = try #require(tz.nextDaylightSavingTimeTransition(after: first))
+        return (WallClock.key(for: first, zoneID: zone), WallClock.key(for: second, zoneID: zone))
+    }
+
+    @Test func nineAMStaysNineOnTheSpringChange() throws {
+        let day = try transitions().spring
+        let date = try #require(WallClock.date(dayKey: day, minute: 9 * 60, zoneID: zone))
+        #expect(WallClock.minute(of: date, zoneID: zone) == 9 * 60)
+        #expect(WallClock.key(for: date, zoneID: zone) == day)
+        // The old "midnight + minutes" math is an hour off on this day.
+        let old = try #require(WallClock.dayStart(day, zoneID: zone)).addingTimeInterval(9 * 3600)
+        #expect(WallClock.minute(of: old, zoneID: zone) == 10 * 60)
+    }
+
+    @Test func nineAMStaysNineOnTheAutumnChange() throws {
+        let day = try transitions().autumn
+        let date = try #require(WallClock.date(dayKey: day, minute: 9 * 60, zoneID: zone))
+        #expect(WallClock.minute(of: date, zoneID: zone) == 9 * 60)
+    }
+
+    @Test func aSkippedTimeMovesForwardOnTheSameDay() throws {
+        let day = try transitions().spring
+        let date = try #require(WallClock.date(dayKey: day, minute: 2 * 60 + 30, zoneID: zone))
+        #expect(WallClock.key(for: date, zoneID: zone) == day)
+        #expect(WallClock.minute(of: date, zoneID: zone) >= 3 * 60)
+    }
+
+    @Test func minutesPastMidnightRollIntoTheNextDay() throws {
+        let date = try #require(WallClock.date(dayKey: "2027-05-10", minute: 24 * 60 + 30, zoneID: zone))
+        #expect(WallClock.key(for: date, zoneID: zone) == "2027-05-11")
+        #expect(WallClock.minute(of: date, zoneID: zone) == 30)
+    }
+
+    @Test func anEventCreatedInUTCShowsLocalTime() throws {
+        let date = try #require(ISO8601DateFormatter().date(from: "2027-05-10T07:00:00Z"))
+        #expect(WallClock.key(for: date, zoneID: zone) == "2027-05-10")
+        #expect(WallClock.minute(of: date, zoneID: zone) == 10 * 60)   // summer time, UTC+3
+    }
+
+    @Test func anEventCreatedInNewYorkShowsLocalTime() throws {
+        let date = try #require(ISO8601DateFormatter().date(from: "2027-05-10T21:00:00-04:00"))
+        #expect(WallClock.key(for: date, zoneID: zone) == "2027-05-11")
+        #expect(WallClock.minute(of: date, zoneID: zone) == 4 * 60)
+    }
+
+    @Test func addingDaysCrossesTheChange() throws {
+        let day = try transitions().spring
+        let next = try #require(WallClock.key(day, plusDays: 1, zoneID: zone))
+        #expect(next > day)
+        #expect(WallClock.key(next, plusDays: -1, zoneID: zone) == day)
+    }
+}
+
+// MARK: - Importance
+
+@Suite("Importance")
+struct ImportanceTests {
+    func level(_ title: String, _ category: String = "other", fixed: Bool = false, people: Bool = false,
+               due: Double? = nil, postponed: Int = 0) -> ImportanceLevel {
+        ImportanceRules.evaluate(ImportanceSignals(title: title, categoryID: category, isFixed: fixed,
+                                                   hasOtherPeople: people, hoursUntilDue: due,
+                                                   timesPostponed: postponed)).level
+    }
+
+    @Test func wakeUpIsAnAlarm() {
+        #expect(level("Wake up", fixed: true) == .alarm)
+        #expect(level("השכמה") == .alarm)
+    }
+
+    @Test func testsAndExamsAreCritical() {
+        #expect(level("Math exam", "study") == .critical)
+        #expect(level("Dentist") == .critical)
+        #expect(level("מבחן בהיסטוריה") == .critical)
+    }
+
+    @Test func wordsMatchWhole() {
+        #expect(level("Latest news", "other") == .normal)   // not "test"
+        #expect(level("Contest prep", "other") == .normal)
+    }
+
+    @Test func lowStakesAreQuiet() {
+        #expect(level("Wind down", "sleep", fixed: true) == .quiet)
+        #expect(level("Go to sleep", "other") == .quiet)
+        #expect(level("Gaming", "gaming") == .quiet)
+    }
+
+    @Test func unsureMeansRemindOnce() {
+        #expect(level("Guitar practice", "other") == .normal)
+    }
+
+    @Test func signalsRaiseToImportantButNotCritical() {
+        #expect(level("Physics", "class") == .important)
+        #expect(level("Team sync", people: true) == .important)
+        #expect(level("Homework", "homework", fixed: true, due: 5, postponed: 4) == .important)
+    }
+
+    @Test func theReasonNamesTheSignals() {
+        let d = ImportanceRules.evaluate(ImportanceSignals(title: "Physics", categoryID: "class", isFixed: true))
+        #expect(d.reason == "it's a class and it's at a fixed time")
+        let exam = ImportanceRules.evaluate(ImportanceSignals(title: "Math exam", categoryID: "study"))
+        #expect(exam.reason.contains("exam"))
+    }
+
+    @Test func levelsMapToReminderPlans() {
+        #expect(ImportanceLevel.quiet.leadMinutes.isEmpty && ImportanceLevel.quiet.followUps == 0)
+        #expect(ImportanceLevel.normal.leadMinutes == [0] && ImportanceLevel.normal.followUps == 0)
+        #expect(ImportanceLevel.important.followUps == 1)
+        #expect(ImportanceLevel.critical.leadMinutes == [30, 10, 0] && ImportanceLevel.critical.followUps == 3)
+    }
+
+    @Test func fixedIsSuggestedForTestsAndClasses() {
+        #expect(ImportanceRules.suggestsFixed(title: "Biology test", categoryID: "study"))
+        #expect(ImportanceRules.suggestsFixed(title: "Lecture", categoryID: "class"))
+        #expect(!ImportanceRules.suggestsFixed(title: "Gym", categoryID: "exercise"))
+    }
+}

@@ -59,7 +59,7 @@ struct WeekOverview: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: labelWidth, height: 1)
             ForEach(days, id: \.self) { day in
-                let cal = Calendar.current
+                let cal = AppClock.calendar
                 let selected = cal.isDate(day, inSameDayAs: selectedDate)
                 let today = cal.isDateInToday(day)
                 VStack(spacing: 4) {
@@ -94,7 +94,7 @@ struct WeekOverview: View {
     private func column(_ day: Date, range r: (start: Int, end: Int), scale: CGFloat, now: Date) -> some View {
         let key = DayKey.key(for: day)
         let dayItems = items.filter { $0.dayKey == key }
-        let selected = Calendar.current.isDate(day, inSameDayAs: selectedDate)
+        let selected = AppClock.calendar.isDate(day, inSameDayAs: selectedDate)
         let width: CGFloat = 26
 
         return ZStack(alignment: .top) {
@@ -118,7 +118,7 @@ struct WeekOverview: View {
                     .offset(y: top)
             }
 
-            if Calendar.current.isDate(day, inSameDayAs: now) {
+            if AppClock.calendar.isDate(day, inSameDayAs: now) {
                 let minute = TimeFormat.minuteOfDay(now)
                 if minute >= r.start, minute <= r.end {
                     Capsule()

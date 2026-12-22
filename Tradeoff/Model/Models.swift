@@ -27,6 +27,8 @@ struct TaskDraft: Codable, Hashable, Identifiable {
     var dueDate: Date?
     /// Let the app raise priority when a task keeps slipping or its due date gets close.
     var autoPriority = true
+    /// Your choice of reminder level. Nil = Tradeoff decides (see `ImportanceService`).
+    var importanceOverride: ImportanceLevel?
 
     var end: Minute { start + duration }
     var color: TaskColor { TaskColor(rawValue: colorName) ?? .coral }
@@ -34,11 +36,12 @@ struct TaskDraft: Codable, Hashable, Identifiable {
     init(id: UUID = UUID(), title: String = "", icon: String = "circle.fill",
          colorName: String = TaskColor.coral.rawValue, start: Minute = 9 * 60, duration: Minute = 30,
          categoryID: String = "other", isHard: Bool = false, priority: Int = 5, notes: String = "",
-         subtasks: [Subtask] = [], alerts: [Int] = [5, 0], dueDate: Date? = nil, autoPriority: Bool = true) {
+         subtasks: [Subtask] = [], alerts: [Int] = [5, 0], dueDate: Date? = nil, autoPriority: Bool = true,
+         importanceOverride: ImportanceLevel? = nil) {
         self.id = id; self.title = title; self.icon = icon; self.colorName = colorName
         self.start = start; self.duration = duration; self.categoryID = categoryID; self.isHard = isHard
         self.priority = priority; self.notes = notes; self.subtasks = subtasks; self.alerts = alerts
-        self.dueDate = dueDate; self.autoPriority = autoPriority
+        self.dueDate = dueDate; self.autoPriority = autoPriority; self.importanceOverride = importanceOverride
     }
 
     // Routines saved by older versions lack the newer fields: fill in defaults instead of failing.
@@ -58,6 +61,7 @@ struct TaskDraft: Codable, Hashable, Identifiable {
         alerts = try c.decodeIfPresent([Int].self, forKey: .alerts) ?? [5, 0]
         dueDate = try c.decodeIfPresent(Date.self, forKey: .dueDate)
         autoPriority = try c.decodeIfPresent(Bool.self, forKey: .autoPriority) ?? true
+        importanceOverride = try c.decodeIfPresent(ImportanceLevel.self, forKey: .importanceOverride)
     }
 }
 
@@ -94,16 +98,34 @@ final class TaskItem {
     var activityLog: [String] = []
     /// Set for tasks shown from the iPhone's Calendar.
     var calendarEventID: String?
+    /// The zone `dayKey` and `start` are clock times in.
+    var timeZoneID: String = WallClock.defaultZoneID
+    /// Your choice of reminder level (an `ImportanceLevel` raw value). Nil = Tradeoff decides.
+    var importanceOverrideRaw: String?
+    /// The level in effect and why, refreshed by `ImportanceService` before reminders are scheduled.
+    var levelRaw: String = ImportanceLevel.normal.rawValue
+    var levelReason: String = ""
 
     init(dayKey: String, draft: TaskDraft, routineID: UUID? = nil) {
         self.dayKey = dayKey
         self.routineID = routineID
+        self.timeZoneID = AppClock.zoneID
         self.routineBlockID = routineID == nil ? nil : draft.id
         apply(draft)
     }
 
     var end: Int { start + duration }
     var color: TaskColor { TaskColor(rawValue: colorName) ?? .coral }
+
+    /// The real moment the task starts. Calendar math, so it stays right on daylight-saving days.
+    var startDate: Date? { WallClock.date(dayKey: dayKey, minute: start, zoneID: timeZoneID) }
+    var endDate: Date? { startDate?.addingTimeInterval(TimeInterval(duration * 60)) }
+
+    var level: ImportanceLevel { ImportanceLevel(rawValue: levelRaw) ?? .normal }
+    var importanceOverride: ImportanceLevel? {
+        get { importanceOverrideRaw.flatMap(ImportanceLevel.init(rawValue:)) }
+        set { importanceOverrideRaw = newValue?.rawValue }
+    }
 
     var status: BlockStatus {
         get { BlockStatus(rawValue: statusRaw) ?? .planned }
@@ -120,7 +142,8 @@ final class TaskItem {
     var draft: TaskDraft {
         TaskDraft(id: routineBlockID ?? id, title: title, icon: icon, colorName: colorName, start: start,
                   duration: duration, categoryID: categoryID, isHard: isHard, priority: priority, notes: notes,
-                  subtasks: subtasks, alerts: reminderOffsets, dueDate: dueDate, autoPriority: autoPriority)
+                  subtasks: subtasks, alerts: reminderOffsets, dueDate: dueDate, autoPriority: autoPriority,
+                  importanceOverride: importanceOverride)
     }
 
     func apply(_ draft: TaskDraft) {
@@ -137,12 +160,13 @@ final class TaskItem {
         reminderOffsets = draft.alerts
         dueDate = draft.dueDate
         autoPriority = draft.autoPriority
+        importanceOverride = draft.importanceOverride
     }
 
     /// Priority the swap engine uses: what you set, raised when the task keeps slipping
     /// or its due date is close (if auto priority is on).
     var effectivePriority: Int {
-        AutoPriority.effective(base: priority, auto: autoPriority, postponed: postponeCount, due: dueDate)
+        AutoPriority.effective(base: level.enginePriority, auto: true, postponed: postponeCount, due: dueDate)
     }
 
     /// Writes a dated line into the task's activity log.
@@ -180,6 +204,30 @@ final class Routine {
         get { (try? JSONDecoder().decode([TaskDraft].self, from: blocksData)) ?? [] }
         set { blocksData = (try? JSONEncoder().encode(newValue.sorted { $0.start < $1.start })) ?? Data() }
     }
+}
+
+/// A reminder level you taught Tradeoff ("stop reminding me about this").
+/// `scope` is "slot" (one routine task), "title" (tasks with this name) or "category".
+@Model
+final class ReminderRule {
+    var id: UUID = UUID()
+    var scope: String = "title"
+    var key: String = ""
+    var categoryID: String = "other"
+    var levelRaw: String = ImportanceLevel.quiet.rawValue
+    /// What it's about, for Settings ("Gym", "Exercise").
+    var label: String = ""
+    var createdAt: Date = Date()
+
+    init(scope: String, key: String, categoryID: String, level: ImportanceLevel, label: String) {
+        self.scope = scope
+        self.key = key
+        self.categoryID = categoryID
+        self.levelRaw = level.rawValue
+        self.label = label
+    }
+
+    var level: ImportanceLevel { ImportanceLevel(rawValue: levelRaw) ?? .quiet }
 }
 
 /// Marks a day whose routine tasks were already created, so they are created only once.

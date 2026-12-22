@@ -32,10 +32,9 @@ enum WidgetBridge {
 
     private static func widgetBlocks(_ items: [TaskItem]) -> [WidgetBlock] {
         items.compactMap { item -> WidgetBlock? in
-            guard let day = DayKey.date(from: item.dayKey) else { return nil }
-            let start = day.addingTimeInterval(TimeInterval(item.start * 60))
+            guard let start = item.startDate, let end = item.endDate else { return nil }
             return WidgetBlock(id: item.id.uuidString, title: item.title, icon: item.icon, colorHex: item.color.hex,
-                               start: start, end: start.addingTimeInterval(TimeInterval(item.duration * 60)),
+                               start: start, end: end,
                                started: item.status == .started, done: item.isDone)
         }
         .sorted { $0.start < $1.start }
@@ -56,13 +55,11 @@ enum WidgetBridge {
         let current = items.first { $0.id.uuidString == currentID }
 
         guard on, ActivityAuthorizationInfo().areActivitiesEnabled, let current,
-              let day = DayKey.date(from: current.dayKey) else {
+              let start = current.startDate, let end = current.endDate else {
             endActivities(running.map(\.id))
             return
         }
 
-        let start = day.addingTimeInterval(TimeInterval(current.start * 60))
-        let end = start.addingTimeInterval(TimeInterval(current.duration * 60))
         let next = blocks.first { $0.start >= end && !$0.done }
         let state = TaskActivityAttributes.ContentState(
             title: current.title, icon: current.icon, colorHex: current.color.hex, start: start, end: end,

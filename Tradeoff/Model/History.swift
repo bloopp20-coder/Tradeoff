@@ -1,4 +1,5 @@
 import Foundation
+import SwapEngine
 import SwiftData
 
 /// One thing that happened to a task, kept for the History screen and weekly stats.
@@ -92,14 +93,15 @@ enum SampleHistory {
     static let batch = UUID(uuidString: "5A3B1E00-0000-4000-8000-000000000001")!
 
     static func add(in context: ModelContext, now: Date = .now) {
-        let calendar = Calendar.current
+        let calendar = AppClock.calendar
         func event(_ kind: HistoryEvent.Kind, _ title: String, _ category: String, daysAgo: Int, at start: Int,
                    late: Int? = nil, instead: String? = nil) {
             let day = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: now))!
             let item = TaskItem(dayKey: DayKey.key(for: day),
                                 draft: TaskDraft(title: title, start: start, categoryID: category))
             let e = HistoryEvent(kind: kind, item: item, summary: "\(title) (sample).", other: instead, batchID: batch)
-            e.date = day.addingTimeInterval(TimeInterval((start + (late ?? 0)) * 60))
+            e.date = WallClock.date(dayKey: DayKey.key(for: day), minute: start + (late ?? 0),
+                                    zoneID: AppClock.zoneID) ?? day
             e.plannedStart = start
             e.minutesLate = late
             context.insert(e)

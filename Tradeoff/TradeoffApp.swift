@@ -19,8 +19,12 @@ struct TradeoffApp: App {
 /// Receives notification taps and actions. iOS calls this even when the app was not running.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static let container: ModelContainer = {
+        Migration.backUpStoreOnce()
         do {
-            return try ModelContainer(for: TaskItem.self, Routine.self, DayRecord.self, HistoryEvent.self)
+            let container = try ModelContainer(for: TaskItem.self, Routine.self, DayRecord.self, HistoryEvent.self,
+                                               ReminderRule.self)
+            Migration.run(in: container.mainContext)
+            return container
         } catch {
             fatalError("Could not open the local database: \(error)")
         }
@@ -75,6 +79,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if let item {
                 CheckInService.snooze(item)
                 NotificationScheduler.reschedule(in: context)
+            }
+        case NotificationScheduler.stopRemindingAction:
+            if let item {
+                let message = ImportanceService.stopReminding(item, in: context)
+                NotificationScheduler.clearDelivered(for: item.id)
+                NotificationScheduler.reschedule(in: context)
+                NotificationScheduler.confirm(message)
             }
         case NotificationScheduler.somethingElseAction:
             AppState.shared.checkInSkipsQuestion = true
