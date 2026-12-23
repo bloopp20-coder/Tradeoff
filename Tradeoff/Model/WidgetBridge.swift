@@ -13,7 +13,9 @@ enum WidgetBridge {
     static func publish(_ items: [TaskItem], now: Date = .now) {
         let blocks = widgetBlocks(items)
 
-        if let url = WidgetStore.fileURL, let data = try? JSONEncoder().encode(blocks) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys   // the same plan is always the same file
+        if let url = WidgetStore.fileURL, let data = try? encoder.encode(blocks), data != (try? Data(contentsOf: url)) {
             try? data.write(to: url, options: .atomic)
             WidgetCenter.shared.reloadAllTimelines()
         }

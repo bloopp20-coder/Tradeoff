@@ -48,7 +48,7 @@ struct RootView: View {
     @State private var selectedDate = AppClock.calendar.startOfDay(for: .now)
     @State private var router = EditorRouter()
     @State private var appState = AppState.shared
-    @State private var rescheduleTask: Task<Void, Never>?
+    @State private var returning: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -145,41 +145,50 @@ struct RootView: View {
         .task {
             // Permissions are asked on the onboarding screens, with the reason for each.
             if onboarded { await NotificationScheduler.requestPermission() }
-            NotificationScheduler.reschedule(in: context)
+            Upkeep.canAsk = { canAskOverload }
+            Upkeep.runIfNeeded()
+            if await VoiceSpeaker.refreshBestVoice() { NotificationScheduler.reschedule(in: context) }
             // While the app is open, tidy up tasks that ran out without being started.
             while !Task.isCancelled {
-                openSharedMessage()
-                HubSync.fetch()
-                openInvite()
-                moveMissedTasks()
-                askAboutCurrentTask()
-                OverloadService.check(in: context, canAsk: canAskOverload)
-                if scenePhase == .active { WidgetBridge.refreshLiveActivity(in: context) }
+                if isActive {
+                    openSharedMessage()
+                    HubSync.fetch()
+                    openInvite()
+                    moveMissedTasks()
+                    askAboutCurrentTask()
+                    OverloadService.check(in: context, canAsk: canAskOverload)
+                    WidgetBridge.refreshLiveActivity(in: context)
+                }
                 try? await Task.sleep(for: .seconds(30))
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            try? context.save()
-            NotificationScheduler.reschedule(in: context)
+            if context.hasChanges { try? context.save() }
             if phase == .active {
+                TimeFormat.forget()
+                NotificationScheduler.startFresh()
                 HubSync.fetch()
-                HubSync.sync(in: context)   // full compare-and-repair on every return
-                TravelService.refresh(in: context)
                 DriveTracker.shared.resume()
-                openSharedMessage()
-                openInvite()
-                moveMissedTasks()
-                askAboutCurrentTask()
+                // The screen first, then the full compare-and-repair that every return gets.
+                returning?.cancel()
+                returning = Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                    Upkeep.run()
+                    openSharedMessage()
+                    openInvite()
+                    moveMissedTasks()
+                    askAboutCurrentTask()
+                }
             } else if phase == .background {
+                returning?.cancel()
+                Upkeep.leaving()
                 HubSync.scheduleBackgroundSync()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
             // iOS fetched new data from Google (or another app changed a calendar): pull it in.
-            HubSync.sync(in: context)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
-            scheduleReschedule()
+            Upkeep.soon(.milliseconds(300))
         }
         .onChange(of: appState.reviewDayKey) { _, key in
             if key != nil { tab = .timeline }
@@ -209,6 +218,9 @@ struct RootView: View {
         }
     }
 
+    /// Asked of iOS each time: `scenePhase` stays what it was when a long-running task or closure began.
+    private var isActive: Bool { UIApplication.shared.applicationState == .active }
+
     /// A sheet is already on screen. iOS drops a second one, so everything that asks by itself waits for this.
     private var isBusy: Bool {
         router.request != nil || appState.checkInTaskID != nil || appState.reviewDayKey != nil || appState.showCommands
@@ -218,7 +230,7 @@ struct RootView: View {
 
     /// Asks about the next emailed invite, one at a time.
     private func openInvite() {
-        guard onboarded, scenePhase == .active, !isBusy else { return }
+        guard onboarded, isActive, !isBusy else { return }
         guard let invite = HubSync.invites.first(where: { !appState.laterInvites.contains($0.id) }) else { return }
         appState.openInvite = invite
         HubSync.showingHere(invite)
@@ -226,7 +238,7 @@ struct RootView: View {
 
     /// Opens the oldest message you shared, one at a time.
     private func openSharedMessage() {
-        guard onboarded, scenePhase == .active, !isBusy else { return }
+        guard onboarded, isActive, !isBusy else { return }
         appState.sharedMessage = SharedInbox.all().first
     }
 
@@ -235,7 +247,7 @@ struct RootView: View {
     private func askAboutCurrentTask() {
         let on = UserDefaults.standard.object(forKey: "checkInsOn") as? Bool ?? true
         // A check-in asked for while another sheet is showing would be stuck "open" without ever appearing.
-        guard on, onboarded, scenePhase == .active, !isBusy else { return }
+        guard on, onboarded, isActive, !isBusy else { return }
         if let missed = CheckInService.missedTasks(in: context).first {
             appState.checkInSkipsQuestion = false
             appState.checkInListensAtOnce = false
@@ -247,30 +259,16 @@ struct RootView: View {
     /// report a miss. You see an Undo banner. A task that's on right now is left for the nudge card.
     private func moveMissedTasks() {
         let autoMove = UserDefaults.standard.object(forKey: NotificationScheduler.autoMoveKey) as? Bool ?? true
-        guard autoMove, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
+        guard autoMove, onboarded, isActive, router.request == nil, appState.checkInTaskID == nil,
               appState.sharedMessage == nil, appState.openInvite == nil else { return }
         withAnimation(.snappy) {
             _ = CheckInService.replan(dayKey: DayKey.key(for: .now), in: context, automatic: true)
         }
     }
 
-    /// Saves can come in bursts (dragging, typing); rebuild notifications once things settle.
-    private func scheduleReschedule() {
-        rescheduleTask?.cancel()
-        rescheduleTask = Task {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            HubSync.sync(in: context)   // push edits made in Tradeoff
-            TravelService.refresh(in: context)   // drive times for tasks with a place
-            NotificationScheduler.reschedule(in: context)
-            ReplyService.warnAboutReplies(in: context)
-            OverloadService.check(in: context, canAsk: canAskOverload)
-        }
-    }
-
     /// Only when nothing else is on screen: no editor, check-in, review or command sheet.
     private var canAskOverload: Bool {
-        onboarded && scenePhase == .active && router.request == nil && appState.checkInTaskID == nil
+        onboarded && isActive && router.request == nil && appState.checkInTaskID == nil
             && appState.reviewDayKey == nil && !appState.showCommands && appState.sharedMessage == nil && appState.openReply == nil
             && appState.openInvite == nil
     }

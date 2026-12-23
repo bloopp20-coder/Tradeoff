@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 import SwapEngine
 
 /// Task colors: soft, slightly muted tones that sit quietly on the canvas.
@@ -118,8 +119,17 @@ enum TimeFormat {
 
     /// "4:30 PM" or "16:30", following the phone's 12/24-hour setting.
     static func time(_ minute: Int) -> String {
-        date(for: minute).formatted(date: .omitted, time: .shortened)
+        if let known = known.withLock({ $0[minute] }) { return known }
+        let text = date(for: minute).formatted(date: .omitted, time: .shortened)
+        known.withLock { $0[minute] = text }
+        return text
     }
+
+    /// Every row asks for a few of these each time it's drawn, and working one out is slow.
+    private static let known = OSAllocatedUnfairLock(initialState: [Int: String]())
+
+    /// The language or the 12/24-hour setting may have changed.
+    static func forget() { known.withLock { $0 = [:] } }
 
     /// "4:30 – 5:30 PM"-style range.
     static func range(_ start: Int, _ end: Int) -> String {

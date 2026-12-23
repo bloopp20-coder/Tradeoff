@@ -125,15 +125,28 @@ enum HubSync {
 
     static var lastSync: Date? { UserDefaults.standard.object(forKey: lastSyncKey) as? Date }
 
+    /// Read many times in one sync, so it's kept in memory. Only this app writes it.
+    private static var loadedReviews: [SyncReview]?
+
     static var reviews: [SyncReview] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: reviewsKey) else { return [] }
-            return (try? JSONDecoder().decode([SyncReview].self, from: data)) ?? []
+            if let loadedReviews { return loadedReviews }
+            let saved = UserDefaults.standard.data(forKey: reviewsKey)
+                .flatMap { try? JSONDecoder().decode([SyncReview].self, from: $0) } ?? []
+            loadedReviews = saved
+            return saved
         }
         set {
+            guard newValue != reviews else { return }
+            loadedReviews = newValue
             UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: reviewsKey)
-            AppState.shared.syncReviewCount = newValue.count
+            showReviewCount()
         }
+    }
+
+    /// Only when it's different: setting it redraws the screens that show it.
+    private static func showReviewCount() {
+        if AppState.shared.syncReviewCount != reviews.count { AppState.shared.syncReviewCount = reviews.count }
     }
 
     private static func ask(_ review: SyncReview, in context: ModelContext = AppDelegate.container.mainContext) {
@@ -182,7 +195,14 @@ enum HubSync {
 
         let links = (try? context.fetch(FetchDescriptor<SyncLink>())) ?? []
         var liveDrafts: Set<String> = []
-        let allTasks = (try? context.fetch(FetchDescriptor<TaskItem>())) ?? []
+        // Only the days that are synced and the tasks an event or a link points to, not every task there ever was.
+        // Two days wider than the window, for tasks made in another time zone.
+        let days = (-3...17).compactMap { WallClock.key(DayKey.key(for: now), plusDays: $0, zoneID: AppClock.zoneID) }
+        let pointedTo = Array(Set(links.map(\.taskID) + events.compactMap { SyncNotes.parse($0.notes).id }))
+        // Without the tasks, every event would look like its task was deleted: better no sync than a wrong one.
+        guard let allTasks = try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate {
+            days.contains($0.dayKey) || pointedTo.contains($0.id)
+        })) else { return summary }
         let tasksByID = Dictionary(allTasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var linkedTasks: Set<UUID> = []
         var linkedEvents: Set<String> = []
@@ -282,13 +302,15 @@ enum HubSync {
             changed = true
         }
 
-        try? store.commit()
-        if changed { try? context.save() }
+        if changed {
+            try? store.commit()
+            try? context.save()
+        }
         // A reply that was sent (the task marks it "reply: sent") or removed stops waiting.
         reviews.removeAll { $0.kind == .replyWaiting && !liveDrafts.contains($0.detail ?? "") }
         ReplyService.publishPreferences(in: context, calendar: calendar, store: store, now: now)
         UserDefaults.standard.set(now, forKey: lastSyncKey)
-        AppState.shared.syncReviewCount = reviews.count
+        showReviewCount()
         return summary
     }
 

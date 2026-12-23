@@ -22,8 +22,12 @@ enum Patterns {
         let apply: (ModelContext) -> String
     }
 
-    static func cards(events: [HistoryEvent], tasks: [TaskItem], now: Date = .now) -> [Card] {
+    static func cards(events: [HistoryEvent], in context: ModelContext, now: Date = .now) -> [Card] {
         let since = AppClock.calendar.date(byAdding: .day, value: -lookbackDays, to: now) ?? now
+        // Events from older versions don't say when the task was planned: ask the task.
+        let unknown = events.filter { $0.plannedStart == nil }.compactMap(\.taskID)
+        let tasks = unknown.isEmpty ? [] :
+            (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { unknown.contains($0.id) }))) ?? []
         let starts = Dictionary(tasks.map { ($0.id, $0.start) }, uniquingKeysWith: { a, _ in a })
         let facts: [HistoryFact] = events.reversed().compactMap { event in
             guard event.date >= since, let taskID = event.taskID, event.kind.isHit || event.kind.isMiss else { return nil }

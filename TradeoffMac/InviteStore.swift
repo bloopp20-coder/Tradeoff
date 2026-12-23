@@ -62,6 +62,9 @@ final class InviteStore {
             }, .scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
                 MainActor.assumeIsolated { InviteStore.shared.tick() }
             }]
+            // A little late is fine, and lets macOS do it together with other work instead of waking the Mac for it.
+            timers[0].tolerance = 10
+            timers[1].tolerance = 0.5
             log.info("Key fingerprint \(ScriptLink.fingerprint ?? "none", privacy: .public)")
             askScript()
             check()
@@ -181,7 +184,7 @@ final class InviteStore {
 
     private func read() {
         guard let calendar else {
-            invites = []
+            if !invites.isEmpty { invites = [] }
             status = "No Tradeoff calendar. Add your Google account in System Settings › Internet Accounts"
             panel.update()
             return
@@ -192,9 +195,9 @@ final class InviteStore {
                 .filter { !$0.isAllDay }
                 .map { ScriptLink.Found(id: $0.calendarItemExternalIdentifier, title: $0.title ?? "An event", start: $0.startDate.timeIntervalSince1970,
                                         end: $0.endDate.timeIntervalSince1970, notes: $0.notes ?? "") }
-        let week = publishedWeek(in: calendar)
+        lazy var week = publishedWeek(in: calendar)   // looked up only when there's a question
         let known = Set(invites.map(\.id))
-        invites = found.compactMap { event in
+        let open = found.compactMap { event -> Invite? in
             let parsed = SyncNotes.parse(event.notes)
             let start = Date(timeIntervalSince1970: event.start), end = Date(timeIntervalSince1970: event.end)
             let question = Self.question(event, parsed)
@@ -209,12 +212,17 @@ final class InviteStore {
                             || overlaps(event.id, from: start, to: end, in: calendar)),
                           choices: choices, turn: parsed.turn, question: question)
         }
+        // Only when something is different: setting these redraws the menu bar icon and the pop-up.
+        let changed = open != invites
+        if changed { invites = open }
         for invite in invites where !known.contains(invite.id) { log.info("New invitation at \(now.formatted(.iso8601), privacy: .public)") }
         later.formIntersection(invites.map(\.id))
-        here.formIntersection(invites.map(\.id))
+        let still = here.intersection(invites.map(\.id))
+        if still != here { here = still }
         followYou()
-        status = invites.isEmpty ? "No invitations waiting" : "\(invites.count) waiting for your answer"
-        panel.update()
+        let line = invites.isEmpty ? "No invitations waiting" : "\(invites.count) waiting for your answer"
+        if line != status { status = line }
+        if changed { panel.update() }
     }
 
     /// Something else in the Tradeoff calendar at that time. Routines and other calendars come from the published week.

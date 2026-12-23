@@ -13,7 +13,17 @@ import UIKit
 enum ReplyService {
     static let preferencesTitle = PublishedWeek.title
     private static let warnedKey = "reply.warned"
-    private static var lastPublished: String?
+    /// The time it was written stands inside the text, so on its own it isn't a reason to write again: every write
+    /// goes to Google and comes back as a calendar change. Readers accept it for 2 days (`PublishedWeek.isStale`).
+    private static let republishAfter: TimeInterval = 6 * 3600
+
+    private static func isCurrent(_ published: String?, for json: String, now: Date) -> Bool {
+        func content(_ text: String) -> [String] {
+            text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("\"updated\"") }
+        }
+        guard let published, let written = PublishedWeek(notes: published)?.updated else { return false }
+        return now.timeIntervalSince(written) < republishAfter && content(published) == content(json)
+    }
 
     private static var preferencesDate: Date {
         WallClock.date(dayKey: "2030-01-01", minute: 0, zoneID: AppClock.zoneID) ?? .distantFuture
@@ -23,12 +33,11 @@ enum ReplyService {
 
     static func publishPreferences(in context: ModelContext, calendar: EKCalendar, store: EKEventStore, now: Date = .now) {
         let json = preferencesJSON(in: context, now: now)
-        guard json != lastPublished else { return }
         let day = preferencesDate
         let existing = store.events(matching: store.predicateForEvents(withStart: day, end: day.addingTimeInterval(86_400),
                                                                      calendars: [calendar]))
             .first { $0.title == preferencesTitle }
-        if existing?.notes == json { lastPublished = json; return }
+        if isCurrent(existing?.notes, for: json, now: now) { return }
         let event = existing ?? EKEvent(eventStore: store)
         event.calendar = calendar
         event.title = preferencesTitle
@@ -37,7 +46,7 @@ enum ReplyService {
         event.endDate = day.addingTimeInterval(86_400)
         event.notes = json
         event.alarms = nil
-        if (try? store.save(event, span: .thisEvent, commit: true)) != nil { lastPublished = json }
+        try? store.save(event, span: .thisEvent, commit: true)
     }
 
     private static func preferencesJSON(in context: ModelContext, now: Date) -> String {

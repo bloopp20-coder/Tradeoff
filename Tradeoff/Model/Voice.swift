@@ -219,7 +219,27 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// The nicest English voice on this iPhone: Premium, then Enhanced, then the default.
     /// More voices: Settings › Accessibility › Spoken Content › Voices › English.
-    static let bestVoice: AVSpeechSynthesisVoice? = {
+    /// Going through all voices takes a while, so the last answer is used at once and checked off to the side.
+    static var bestVoice: AVSpeechSynthesisVoice? {
+        if let voice { return voice }
+        voice = UserDefaults.standard.string(forKey: voiceKey).flatMap(AVSpeechSynthesisVoice.init(identifier:))
+            ?? findBestVoice()
+        return voice
+    }
+    private static var voice: AVSpeechSynthesisVoice?
+    private static let voiceKey = "voice.best"
+
+    /// Notices a voice you downloaded or removed since last time. Returns whether it changed.
+    static func refreshBestVoice() async -> Bool {
+        let found = await Task.detached(priority: .utility) { findBestVoice()?.identifier }.value
+        guard let found, found != UserDefaults.standard.string(forKey: voiceKey) else { return false }
+        UserDefaults.standard.set(found, forKey: voiceKey)
+        let changed = voice != nil && voice?.identifier != found
+        voice = AVSpeechSynthesisVoice(identifier: found)
+        return changed
+    }
+
+    private nonisolated static func findBestVoice() -> AVSpeechSynthesisVoice? {
         let preferred = Locale.current.language.languageCode == .english
             ? Locale.current.identifier.replacingOccurrences(of: "_", with: "-") : "en-US"
         let english = AVSpeechSynthesisVoice.speechVoices().filter {
@@ -229,7 +249,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             (v.quality == .premium ? 2 : v.quality == .enhanced ? 1 : 0, v.language == preferred ? 1 : 0)
         }
         return english.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
-    }()
+    }
 
     func stop() {
         onDone = nil

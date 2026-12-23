@@ -15,6 +15,11 @@ enum NotificationScheduler {
 
     private static let limit = 60
     private static let center = UNUserNotificationCenter.current()
+    /// What iOS was last given, so the same reminders aren't taken away and handed over again.
+    private static var scheduled: [UNNotificationRequest]?
+
+    /// Hand everything over next time, even if it's the same: notifications may have been switched on meanwhile.
+    static func startFresh() { scheduled = nil }
 
     static let snoozeAction = "SNOOZE"
     static let stopRemindingAction = "STOP_REMINDING"
@@ -127,7 +132,9 @@ enum NotificationScheduler {
 
     /// Asks once; iOS remembers the answer.
     static func requestPermission() async {
+        let before = await center.notificationSettings().authorizationStatus
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        if before != (await center.notificationSettings().authorizationStatus) { startFresh() }
     }
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
@@ -266,11 +273,13 @@ enum NotificationScheduler {
 
         WidgetBridge.publish(items, now: now)
 
-        center.removeAllPendingNotificationRequests()
-        for (_, request) in requests.sorted(by: { $0.0 < $1.0 }).prefix(limit) {
-            center.add(request)
+        let wanted = requests.sorted { ($0.0, $0.1.identifier) < ($1.0, $1.1.identifier) }.prefix(limit).map(\.1)
+        if wanted != scheduled {
+            scheduled = wanted
+            center.removeAllPendingNotificationRequests()
+            for request in wanted { center.add(request) }
+            HubSync.ringInvites(in: context, now: now)   // the ones waiting for your Mac were cleared too
         }
-        HubSync.ringInvites(in: context, now: now)   // the ones waiting for your Mac were cleared too
 
         // Record any question not yet turned into sound, then schedule again so the notifications use it.
         SpokenSounds.finish(keeping: spokenLines) { reschedule(in: context) }

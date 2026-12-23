@@ -62,11 +62,11 @@ enum OverloadService {
         let state = AppState.shared
         let todayKey = DayKey.key(for: now)
         guard let (report, _) = report(in: context, now: now) else {
-            state.overloadedDays.remove(todayKey)
+            if state.overloadedDays.contains(todayKey) { state.overloadedDays.remove(todayKey) }   // a change redraws the timeline
             askedSignature = nil
             return
         }
-        state.overloadedDays.insert(todayKey)
+        if !state.overloadedDays.contains(todayKey) { state.overloadedDays.insert(todayKey) }
         let signature = report.options.map(\.blockID).sorted().joined() + "|\(report.excess / 15)"
         if signature != askedSignature {
             // Something new (a task added, a swap): ask afresh, up to twice.

@@ -55,7 +55,8 @@ enum TravelService {
         guard isOn, !refreshing else { done(); return }
         let keys = [WallClock.key(for: now, zoneID: AppClock.zoneID),
                     WallClock.key(for: now.addingTimeInterval(86_400), zoneID: AppClock.zoneID)]
-        let tasks = ((try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? [])
+        let soon = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
+        let tasks = soon
             .filter { task in
                 guard task.placeLatitude != nil, !task.isDone, let start = task.startDate,
                       start > now, start < now.addingTimeInterval(86_400) else { return false }
@@ -65,7 +66,7 @@ enum TravelService {
                 return age > (start.timeIntervalSince(now) > 3 * 3600 ? 2 * 3600 : 30 * 60)
             }
         // Places typed into Google come as text: find their coordinates first.
-        let unplaced = ((try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? [])
+        let unplaced = soon
             .filter { $0.placeLatitude == nil && !($0.placeAddress ?? "").isEmpty && !notFound.contains($0.placeAddress ?? "") }
         guard !tasks.isEmpty || !unplaced.isEmpty else { done(); return }
         refreshing = true

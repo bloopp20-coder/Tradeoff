@@ -66,8 +66,9 @@ struct DayTimelineView: View {
                                 }
                                 replanBar(now: now)
                             }
+                            let nowOwner = now.flatMap { n in items.first { $0.start <= n && n < $0.end }?.id }
                             ForEach(entries(now: now)) { entry in
-                                row(entry, now: now)
+                                row(entry, now: now, nowOwner: nowOwner)
                             }
                         }
                         .padding(.horizontal, 18)
@@ -83,10 +84,9 @@ struct DayTimelineView: View {
     }
 
     @ViewBuilder
-    private func row(_ entry: Entry, now: Int?) -> some View {
+    private func row(_ entry: Entry, now: Int?, nowOwner: UUID?) -> some View {
         switch entry {
         case .task(let item, let overlaps):
-            let nowOwner = now.flatMap { n in items.first { $0.start <= n && n < $0.end }?.id }
             TaskRow(item: item, now: now, overlapsPrevious: overlaps, showsNowMarker: nowOwner == item.id) {
                 router.request = .edit(item)
             }

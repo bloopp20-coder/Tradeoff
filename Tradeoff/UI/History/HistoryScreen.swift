@@ -4,23 +4,44 @@ import SwapEngine
 
 /// What happened to your plan, week by week: what you did, what you missed, and which categories slip most.
 struct HistoryScreen: View {
-    @Query(sort: \HistoryEvent.date, order: .reverse) private var events: [HistoryEvent]
-    @Query private var tasks: [TaskItem]
     @State private var weekOffset = 0
     @State private var fixed: [String: String] = [:]
+
+    var body: some View { HistoryWeek(weekOffset: $weekOffset, fixed: $fixed) }
+}
+
+/// Reads only the week on screen, and the four weeks the patterns look at.
+private struct HistoryWeek: View {
+    @Binding var weekOffset: Int
+    @Binding var fixed: [String: String]
+    @Query private var weekEvents: [HistoryEvent]
+    @Query private var recentEvents: [HistoryEvent]
+    /// The week's tasks, for the category bars, and tomorrow's, which the fixes move.
+    @Query private var tasks: [TaskItem]
     @Environment(\.modelContext) private var context
 
     private let calendar = AppClock.calendar
+    private let week: DateInterval
+    private let weekKeys: Set<String>
 
-    private var week: DateInterval {
-        let base = calendar.date(byAdding: .weekOfYear, value: weekOffset, to: .now) ?? .now
-        return calendar.dateInterval(of: .weekOfYear, for: base) ?? DateInterval(start: base, duration: 7 * 86_400)
-    }
-
-    private var weekEvents: [HistoryEvent] { events.filter { week.contains($0.date) } }
-
-    private var weekKeys: Set<String> {
-        Set((0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }.map(DayKey.key(for:)))
+    init(weekOffset: Binding<Int>, fixed: Binding<[String: String]>) {
+        _weekOffset = weekOffset
+        _fixed = fixed
+        let calendar = AppClock.calendar
+        let base = calendar.date(byAdding: .weekOfYear, value: weekOffset.wrappedValue, to: .now) ?? .now
+        let week = calendar.dateInterval(of: .weekOfYear, for: base) ?? DateInterval(start: base, duration: 7 * 86_400)
+        self.week = week
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }.map(DayKey.key(for:))
+        weekKeys = Set(days)
+        let start = week.start, end = week.end
+        _weekEvents = Query(filter: #Predicate { $0.date >= start && $0.date < end }, sort: \.date, order: .reverse)
+        // From the start of that day, so the query stays the same all day.
+        let today = calendar.startOfDay(for: .now)
+        let since = calendar.date(byAdding: .day, value: -Patterns.lookbackDays, to: today) ?? today
+        _recentEvents = Query(filter: #Predicate { $0.date >= since }, sort: \.date, order: .reverse)
+        let tomorrow = DayKey.key(for: calendar.date(byAdding: .day, value: 1, to: today) ?? today)
+        let keys = days + [tomorrow]
+        _tasks = Query(filter: #Predicate { keys.contains($0.dayKey) })
     }
 
     var body: some View {
@@ -78,7 +99,7 @@ struct HistoryScreen: View {
     /// What keeps happening over the last four weeks, with a one-tap fix where there's a clear one.
     @ViewBuilder
     private var patterns: some View {
-        let cards = Patterns.cards(events: events, tasks: tasks)
+        let cards = Patterns.cards(events: recentEvents, in: context)
         VStack(alignment: .leading, spacing: 10) {
             Text("Patterns")
                 .font(.title3.weight(.semibold))

@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         center.delegate = self
         MainActor.assumeIsolated {
             NotificationScheduler.registerCategories()
+            Upkeep.start()
             DriveTracker.shared.resume()
         }
         return true

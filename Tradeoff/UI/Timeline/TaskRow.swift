@@ -172,7 +172,13 @@ struct TaskRow: View {
                     isResizing = false
                 }
                 dragMode = nil
+                saveNow()
             }
+    }
+
+    /// Otherwise it waits for SwiftData's own save, 10 to 20 seconds later, and so do the calendar and the reminders.
+    private func saveNow() {
+        if context.hasChanges { try? context.save() }
     }
 
     private func isInResizeGrip(_ point: CGPoint) -> Bool {
@@ -255,6 +261,7 @@ struct TaskRow: View {
                             var list = item.subtasks
                             if let i = list.firstIndex(where: { $0.id == subtask.id }) { list[i].isDone.toggle() }
                             withAnimation(.snappy) { item.subtasks = list }
+                            saveNow()
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: subtask.isDone ? "checkmark.square.fill" : "square")
@@ -293,6 +300,7 @@ struct TaskRow: View {
                     }
                 }
             }
+            saveNow()
         } label: {
             ZStack {
                 Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1.5)

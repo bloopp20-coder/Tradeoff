@@ -1128,3 +1128,32 @@ struct ReplyTimesTests {
         #expect(taken.count == 1 && taken[0].key == "d1")
     }
 }
+
+@Suite struct WallClockShortcut {
+    /// The careful way, without the shortcut or anything remembered.
+    private func slow(_ key: String, _ minute: Int, _ zone: String) -> Date? {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: zone)!
+        let p = key.split(separator: "-").compactMap { Int($0) }
+        let start = cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))!
+        let offset = Int((Double(minute) / 1440).rounded(.down)), inDay = minute - offset * 1440
+        var c = cal.dateComponents([.year, .month, .day], from: cal.date(byAdding: .day, value: offset, to: start)!)
+        c.hour = inDay / 60
+        c.minute = inDay % 60
+        return cal.nextDate(after: cal.date(byAdding: .day, value: offset, to: start)!.addingTimeInterval(-1), matching: c,
+                            matchingPolicy: .nextTimePreservingSmallerComponents, repeatedTimePolicy: .first, direction: .forward)
+    }
+
+    /// Cairo and Beirut change at midnight, Lord Howe by half an hour.
+    @Test(arguments: ["Asia/Jerusalem", "America/New_York", "Africa/Cairo", "Asia/Beirut", "Australia/Lord_Howe", "UTC"])
+    func sameAsTheCarefulWay(zone: String) throws {
+        var key = "2026-01-01"
+        for _ in 0..<730 {
+            for minute in [0, 30, 60, 119, 120, 150, 180, 540, 1439, 1470, -30] {
+                #expect(WallClock.date(dayKey: key, minute: minute, zoneID: zone) == slow(key, minute, zone), "\(zone) \(key) \(minute)")
+            }
+            key = try #require(WallClock.key(key, plusDays: 1, zoneID: zone))
+        }
+        #expect(key == "2028-01-01")
+    }
+}

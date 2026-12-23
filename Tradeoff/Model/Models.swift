@@ -185,7 +185,7 @@ final class TaskItem {
     var isDone: Bool { status == .completed }
 
     var subtasks: [Subtask] {
-        get { (try? JSONDecoder().decode([Subtask].self, from: subtasksData)) ?? [] }
+        get { subtasksData.count <= 2 ? [] : (try? JSONDecoder().decode([Subtask].self, from: subtasksData)) ?? [] }   // "[]"
         set { subtasksData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 

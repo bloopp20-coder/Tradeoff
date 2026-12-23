@@ -63,13 +63,17 @@ enum CalendarSync {
                 context.insert(item)
                 byID[id] = item
             }
-            item.title = event.title?.isEmpty == false ? event.title! : "Event"
-            item.dayKey = dayKey
-            item.start = startMinute
-            item.duration = minutes
-            item.isHard = true
-            item.hasAttendees = event.hasAttendees
-            item.reminderOffsets = []   // the Calendar app sends its own alerts
+            // Only what's different: an assignment counts as an edit, and gets saved, synced and rescheduled.
+            func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<TaskItem, Value>, _ value: Value) {
+                if item[keyPath: path] != value { item[keyPath: path] = value }
+            }
+            set(\.title, event.title?.isEmpty == false ? event.title! : "Event")
+            set(\.dayKey, dayKey)
+            set(\.start, startMinute)
+            set(\.duration, minutes)
+            set(\.isHard, true)
+            set(\.hasAttendees, event.hasAttendees)
+            set(\.reminderOffsets, [])   // the Calendar app sends its own alerts
             if let notes = event.notes, item.notes.isEmpty { item.notes = notes }
         }
 
