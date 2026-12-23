@@ -31,6 +31,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case needsTime, pendingMove, pendingCancel
         /// The Gmail task drafted a reply about a clash; or it couldn't tell which of two events matters more.
         case replyWaiting, conflictAsk
+        /// Someone emailed a time and you're asked before it goes on your timeline. The answer is emailed to them.
+        case invite
     }
     var kind: Kind
     var taskID: UUID?
@@ -42,6 +44,10 @@ struct SyncReview: Codable, Hashable, Identifiable {
     var replyTo: String?
     var replyText: String?
     var replyTimes: String?
+    /// For an invite: when it is, and what a no would say (`replyText` is the yes).
+    var start: Date?
+    var end: Date?
+    var declineText: String?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -55,6 +61,7 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case .pendingCancel: "An email suggests \(title) is cancelled. Delete it?"
         case .replyWaiting: "A reply about \(title) is waiting in Gmail. Nothing is sent until you send it."
         case .conflictAsk: "\(title) clashes with something else. Keep it?"
+        case .invite: "\(title)\(start.map { ", \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). Accept?"
         }
     }
 }
@@ -127,6 +134,7 @@ enum HubSync {
     private static func ask(_ review: SyncReview) {
         guard !reviews.contains(review) else { return }
         reviews.append(review)
+        if review.kind == .invite { NotificationScheduler.invite(review); return }
         NotificationScheduler.confirm("\(review.question) Answer in Settings › Connections.")
     }
 
@@ -151,7 +159,11 @@ enum HubSync {
         let windowEnd = cal.date(byAdding: .day, value: 15, to: cal.startOfDay(for: now)) ?? now
         let fetched = store.events(matching: store.predicateForEvents(withStart: windowStart, end: windowEnd,
                                                                       calendars: [calendar]))
-        let events = fetched.filter { !$0.isAllDay }
+        // Emailed invites can be further ahead than the two weeks that are synced: ask about those too.
+        let later = store.events(matching: store.predicateForEvents(withStart: windowEnd, end: windowEnd.addingTimeInterval(86_400 * 45),
+                                                                    calendars: [calendar]))
+            .filter { let parsed = SyncNotes.parse($0.notes); return parsed.isOpenInvite || parsed.value("answer") != nil }
+        let events = (fetched + later).filter { !$0.isAllDay }
         // "Needs a time: …" cards from the Gmail task are all-day placeholders: ask for the time, don't import them.
         for event in fetched where event.isAllDay {
             let parsed = SyncNotes.parse(event.notes)
@@ -204,8 +216,14 @@ enum HubSync {
         let notDuplicates = Set(UserDefaults.standard.stringArray(forKey: notDuplicatesKey) ?? [])
         let unlinkedTasks = allTasks.filter { eligible($0, windowStart: windowStart, windowEnd: windowEnd)
             && !linkedTasks.contains($0.id) }
+        var invites: [SyncReview] = []
         for (eventKey, event) in eventsByKey where !linkedEvents.contains(eventKey) {
             let parsed = SyncNotes.parse(event.notes)
+            if parsed.isOpenInvite {
+                if let start = event.startDate, start > now { invites.append(invite(event, parsed, eventKey: eventKey)) }
+                continue
+            }
+            if parsed.isDeclined { continue }   // the mail script removes it once your no is sent
             if let id = parsed.id, let task = tasksByID[id] {
                 // Same task, link was lost: link it, and let the calendar's version count as changed.
                 let link = SyncLink(taskID: task.id, eventKey: eventKey)
@@ -236,6 +254,10 @@ enum HubSync {
                 changed = true
             }
         }
+
+        // Gone, passed, or changed by the sender: the old question goes, the new one is asked.
+        reviews.removeAll { $0.kind == .invite && !invites.contains($0) }
+        for review in invites.sorted(by: { ($0.start ?? now) < ($1.start ?? now) }) { ask(review) }
 
         // 3. Tradeoff tasks not in the calendar yet.
         for task in unlinkedTasks where !linkedTasks.contains(task.id) && !isPending(taskID: task.id) {
@@ -370,6 +392,14 @@ enum HubSync {
             var done = UserDefaults.standard.stringArray(forKey: doneDraftsKey) ?? []
             if let id = review.detail { done.append(id) }
             UserDefaults.standard.set(done, forKey: doneDraftsKey)
+        case (.invite, _):
+            // Your answer travels in the event: iOS syncs it to Google, and the mail script there sends the reply.
+            if let event {
+                event.notes = SyncNotes.answerInvite(event.notes, accept: answer == .yes)
+                if answer == .no { event.title = "Declined: \(event.title ?? "")" }
+                try? store.save(event, span: .thisEvent, commit: false)
+            }
+            NotificationScheduler.clearInvite(review)
         case (.conflictAsk, .yes):
             if let event { clearPending(review.detail ?? "", on: event); try? store.save(event, span: .thisEvent, commit: false) }
         case (.conflictAsk, .no):
@@ -399,6 +429,32 @@ enum HubSync {
         event.timeZone = TimeZone(identifier: AppClock.zoneID)
         try? store.save(event, span: .thisEvent, commit: true)
         sync(in: context)
+    }
+
+    // MARK: Emailed invites
+
+    static var invites: [SyncReview] { reviews.filter { $0.kind == .invite } }
+
+    private static func invite(_ event: EKEvent, _ parsed: SyncNotes.Parsed, eventKey: String) -> SyncReview {
+        SyncReview(kind: .invite, eventKey: eventKey, title: event.title ?? "An event", detail: parsed.userNotes,
+                   replyTo: parsed.value("from"), replyText: parsed.value("accept-text"),
+                   start: event.startDate, end: event.endDate, declineText: parsed.value("decline-text"))
+    }
+
+    /// What you already have at that time.
+    static func clashes(with review: SyncReview, in context: ModelContext) -> [String] {
+        guard let start = review.start, let end = review.end else { return [] }
+        let key = WallClock.key(for: start, zoneID: AppClock.zoneID)
+        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { $0.dayKey == key }))) ?? []
+        return Set(tasks.filter { task in
+            guard !ReplyService.busy([task]).isEmpty, let from = task.startDate, let to = task.endDate else { return false }
+            return from < end && start < to
+        }.map(\.title)).sorted()
+    }
+
+    /// Asks iOS to fetch from Google now. It decides whether it's time; new events then arrive by themselves.
+    static func fetch() {
+        if isLinked { store.refreshSourcesIfNecessary() }
     }
 
     // MARK: Pieces
@@ -633,17 +689,18 @@ import BackgroundTasks
 extension HubSync {
     static let refreshTaskID = "com.tradeoff.planner.sync"
 
-    /// Asks iOS for a background sync in about an hour. iOS decides when (or whether) it actually runs.
+    /// Asks iOS for a background sync from 15 minutes on. iOS decides when (or whether) it actually runs.
     static func scheduleBackgroundSync() {
         guard isLinked || TravelService.isOn else { return }
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 
     /// The background run: sync, then refresh reminders so moved events ring at their new time.
     static func backgroundSync() async {
         let context = AppDelegate.container.mainContext
+        fetch()
         sync(in: context)
         // Fresh drive times, so a leave-by alert moves earlier if the drive got longer.
         await withCheckedContinuation { continuation in
@@ -663,6 +720,7 @@ struct SyncTradeoffIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard HubSync.isLinked else { return .result(dialog: "Tradeoff isn't linked to a calendar yet.") }
         let context = AppDelegate.container.mainContext
+        HubSync.fetch()
         let summary = HubSync.sync(in: context)
         await withCheckedContinuation { continuation in
             TravelService.refresh(in: context) { continuation.resume() }
@@ -724,6 +782,10 @@ extension HubSync {
                 + block("sample-b", "social", ["pending: needs time"]))
         event("Cancelled? Guitar lesson", start: tomorrow.addingTimeInterval(17 * 3600), minutes: 45,
               notes: "Teacher is sick.\n\n" + block("sample-c", "appointment", ["pending: cancel (from sample-c-m2)"]))
+        event("Coffee with Dana Levi", start: tomorrow.addingTimeInterval(11.5 * 3600), minutes: 60,
+              notes: "Want to get coffee tomorrow at 11:30?\n\n" + block("sample-e", "social", [
+                "pending: accept", "accept-text: Works for me, see you tomorrow at 11:30.",
+                "decline-text: Thanks for asking, but I can't make it."]))
         // A clash the task answered with a draft (Phase 7). Two of the offered times are the earliest free slots.
         let free = sampleFreeTimes()
         event("Conflict: Party at Yoni's", start: tomorrow.addingTimeInterval(11 * 3600), minutes: 60,

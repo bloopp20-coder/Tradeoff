@@ -54,10 +54,20 @@ enum ReplyService {
             "offerHours": ["from": hm(rules.offerFrom), "to": hm(rules.offerTo)],
             "bufferMinutes": rules.buffer,
             "replyTone": "Match the original message's language and tone. Never name the event that conflicts.",
+            "busy": busyWeek(in: context, now: now),
             "freeSlots": windows.map { ["date": $0.key, "from": hm($0.start), "to": hm($0.end)] },
         ]
         let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    /// When you're busy over the next 7 days, without saying with what, so the mail script knows about routines and
+    /// other calendars that aren't in the Tradeoff calendar.
+    private static func busyWeek(in context: ModelContext, now: Date) -> [String: String] {
+        let todayKey = DayKey.key(for: now)
+        let keys = (0..<7).compactMap { WallClock.key(todayKey, plusDays: $0, zoneID: AppClock.zoneID) }
+        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
+        return Dictionary(grouping: tasks, by: \.dayKey).mapValues { ReplyTimes.busyText(busy($0)) }.filter { !$0.value.isEmpty }
     }
 
     /// Free stretches over the next 7 days, around everything in Tradeoff.

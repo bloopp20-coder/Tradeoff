@@ -258,3 +258,39 @@ struct DriveLearningTests {
         #expect(!DriveLearning.startMeansArrival(startedAt: start - 60, taskStart: start))
     }
 }
+
+@Suite("Emailed invites")
+struct InviteTests {
+    private let notes = """
+        Can we meet tomorrow at 17:00? pending: accept
+
+        — tradeoff —
+        v: 1
+        source: gmail
+        from: Dana Levi <dana@example.com>
+        pending: accept (clash)
+        accept-text: Works for me, see you Thursday 24/12 at 17:00.
+        """
+
+    @Test func yesAndNoReplaceTheQuestion() {
+        #expect(SyncNotes.parse(notes).isOpenInvite)
+        let yes = SyncNotes.parse(SyncNotes.answerInvite(notes, accept: true))
+        #expect(!yes.isOpenInvite && !yes.isDeclined && yes.value("answer") == "accept")
+        // The email's own words are left alone, and the rest of the block stays.
+        #expect(yes.userNotes.hasSuffix("pending: accept") && yes.value("from") == "Dana Levi <dana@example.com>")
+        #expect(yes.value("accept-text") == "Works for me, see you Thursday 24/12 at 17:00.")
+        #expect(SyncNotes.parse(SyncNotes.answerInvite(notes, accept: false)).isDeclined)
+    }
+
+    @Test func otherEventsAreNotInvites() {
+        #expect(!SyncNotes.parse("pending: accept").isOpenInvite)
+        #expect(!SyncNotes.parse("— tradeoff —\npending: needs time").isOpenInvite)
+        #expect(SyncNotes.answerInvite("Just notes", accept: true) == "Just notes")
+    }
+
+    @Test func busyTimesAreJoinedAndNameless() {
+        let busy = [ReplyTimes.Busy(start: 1350, end: 1410), .init(start: 960, end: 1020), .init(start: 1020, end: 1050), .init(start: 970, end: 980)]
+        #expect(ReplyTimes.busyText(busy) == "16:00-17:30,22:30-23:30")
+        #expect(ReplyTimes.busyText([]) == "")
+    }
+}

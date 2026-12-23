@@ -104,5 +104,19 @@ public enum ReplyTimes {
         }
     }
 
+    /// Busy times as "16:00-17:00,22:30-23:30", with touching ones joined. Times only, never what they are.
+    public static func busyText(_ busy: [Busy]) -> String {
+        var joined: [(start: Minute, end: Minute)] = []
+        for item in busy.sorted(by: { $0.start < $1.start }) where item.end > item.start {
+            if let last = joined.last, item.start <= last.end {
+                joined[joined.count - 1].end = max(last.end, item.end)
+            } else {
+                joined.append((item.start, item.end))
+            }
+        }
+        func clock(_ m: Minute) -> String { String(format: "%02d:%02d", m / 60, m % 60) }
+        return joined.map { "\(clock($0.start))-\(clock($0.end))" }.joined(separator: ",")
+    }
+
     private static func roundUp(_ minute: Minute) -> Minute { (minute + 29) / 30 * 30 }
 }

@@ -106,6 +106,11 @@ struct RootView: View {
             // Discarded: nothing left to show.
             .onChange(of: ReplyOutbox.shared.reply(target.id) == nil) { _, gone in if gone { appState.openReply = nil } }
         }
+        .sheet(item: Binding(get: { appState.openInvite }, set: { appState.openInvite = $0 }), onDismiss: openInvite) {
+            InviteSheet(review: $0)
+        }
+        .onChange(of: appState.syncReviewCount) { openInvite() }
+        .onChange(of: appState.laterInvites) { openInvite() }
         .onOpenURL { url in
             // Only Shortcuts' answer about a reply. It can mark that one reply, and nothing else.
             guard let back = ReplyLinks.callback(url),
@@ -139,6 +144,8 @@ struct RootView: View {
             // While the app is open, tidy up tasks that ran out without being started.
             while !Task.isCancelled {
                 openSharedMessage()
+                HubSync.fetch()
+                openInvite()
                 moveMissedTasks()
                 askAboutCurrentTask()
                 OverloadService.check(in: context, canAsk: canAskOverload)
@@ -150,10 +157,12 @@ struct RootView: View {
             try? context.save()
             NotificationScheduler.reschedule(in: context)
             if phase == .active {
+                HubSync.fetch()
                 HubSync.sync(in: context)   // full compare-and-repair on every return
                 TravelService.refresh(in: context)
                 DriveTracker.shared.resume()
                 openSharedMessage()
+                openInvite()
                 moveMissedTasks()
                 askAboutCurrentTask()
             } else if phase == .background {
@@ -199,6 +208,13 @@ struct RootView: View {
     private var isBusy: Bool {
         router.request != nil || appState.checkInTaskID != nil || appState.reviewDayKey != nil || appState.showCommands
             || appState.overload != nil || appState.sharedMessage != nil || appState.openReply != nil
+            || appState.openInvite != nil
+    }
+
+    /// Asks about the next emailed invite, one at a time.
+    private func openInvite() {
+        guard onboarded, scenePhase == .active, !isBusy else { return }
+        appState.openInvite = HubSync.invites.first { !appState.laterInvites.contains($0.id) }
     }
 
     /// Opens the oldest message you shared, one at a time.
@@ -225,7 +241,7 @@ struct RootView: View {
     private func moveMissedTasks() {
         let autoMove = UserDefaults.standard.object(forKey: NotificationScheduler.autoMoveKey) as? Bool ?? true
         guard autoMove, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
-              appState.sharedMessage == nil else { return }
+              appState.sharedMessage == nil, appState.openInvite == nil else { return }
         withAnimation(.snappy) {
             _ = CheckInService.replan(dayKey: DayKey.key(for: .now), in: context, automatic: true)
         }
@@ -249,6 +265,7 @@ struct RootView: View {
     private var canAskOverload: Bool {
         onboarded && scenePhase == .active && router.request == nil && appState.checkInTaskID == nil
             && appState.reviewDayKey == nil && !appState.showCommands && appState.sharedMessage == nil && appState.openReply == nil
+            && appState.openInvite == nil
     }
 
     @ViewBuilder

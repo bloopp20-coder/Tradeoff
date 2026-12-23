@@ -24,6 +24,10 @@ enum NotificationScheduler {
     static let arrivedCategory = "ARRIVED"
     static let arrivedAction = "IM_HERE"
     static let stillDrivingAction = "STILL_DRIVING"
+    static let inviteCategory = "INVITE"
+    static let acceptAction = "ACCEPT_INVITE"
+    static let declineAction = "DECLINE_INVITE"
+    nonisolated static let eventKeyInfo = "eventKey"
     static let autoMoveKey = "autoMoveMissed"
     /// Minutes after the grace period at which the nudges repeat if the task still hasn't started.
     static let nudgeSteps = [0, 15, 30]
@@ -55,7 +59,32 @@ enum NotificationScheduler {
                                            icon: UNNotificationActionIcon(systemImageName: "car.fill"))
         let arrived = UNNotificationCategory(identifier: arrivedCategory, actions: [here, driving],
                                              intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, reminder, review, leave, arrived])
+        // A reply goes to someone else, so the phone has to be unlocked.
+        let accept = UNNotificationAction(identifier: acceptAction, title: "Accept", options: [.authenticationRequired],
+                                          icon: UNNotificationActionIcon(systemImageName: "checkmark"))
+        let decline = UNNotificationAction(identifier: declineAction, title: "Decline", options: [.authenticationRequired],
+                                           icon: UNNotificationActionIcon(systemImageName: "xmark"))
+        let invite = UNNotificationCategory(identifier: inviteCategory, actions: [accept, decline],
+                                            intentIdentifiers: [], options: [])
+        center.setNotificationCategories([checkIn, reminder, review, leave, arrived, invite])
+    }
+
+    /// Someone emailed a time: asks at once, with Accept and Decline on the notification.
+    static func invite(_ review: SyncReview) {
+        guard let key = review.eventKey else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Accept \(review.title)?"
+        let when = review.start?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? ""
+        content.body = "\(when), from \(review.replyTo ?? "an email"). Your answer is emailed back."
+        content.sound = .default
+        content.categoryIdentifier = inviteCategory
+        content.userInfo = [eventKeyInfo: key]
+        center.add(UNNotificationRequest(identifier: "invite-\(key)", content: content,
+                                         trigger: nil))   // at once: `reschedule` clears everything still pending
+    }
+
+    static func clearInvite(_ review: SyncReview) {
+        center.removeDeliveredNotifications(withIdentifiers: ["invite-\(review.eventKey ?? "")"])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -232,8 +261,8 @@ enum NotificationScheduler {
         content.title = "Tradeoff"
         content.body = message
         content.interruptionLevel = .passive
-        let request = UNNotificationRequest(identifier: "confirm-\(UUID())", content: content,
-                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
+        // At once: anything still pending is cleared by the next `reschedule`.
+        let request = UNNotificationRequest(identifier: "confirm-\(UUID())", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 

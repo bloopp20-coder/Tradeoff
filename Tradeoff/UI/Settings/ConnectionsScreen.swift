@@ -176,6 +176,7 @@ private struct ReviewRow: View {
                 // Words from the email, shown as a quote only.
                 Text("“\(detail)”").font(.footnote).italic().foregroundStyle(.secondary)
             }
+            if review.kind == .invite { InviteDetails(review: review) }
             if review.kind == .replyWaiting {
                 if let to = review.replyTo, !to.isEmpty {
                     LabeledContent("To", value: to).font(.footnote)
@@ -221,6 +222,9 @@ private struct ReviewRow: View {
                         ReplyService.openInGmail(ReplyService.Draft(draftID: review.detail ?? "", to: "", text: "", times: []))
                     }
                     Button("Done") { answer(.yes) }
+                case .invite:
+                    Button("Accept") { answer(.yes) }
+                    Button("Decline", role: .destructive) { answer(.no) }
                 case .conflictAsk:
                     Button("Keep it") { answer(.yes) }
                     Button("Delete", role: .destructive) { answer(.no) }

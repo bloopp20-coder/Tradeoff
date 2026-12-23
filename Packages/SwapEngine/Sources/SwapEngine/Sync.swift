@@ -42,6 +42,13 @@ public enum SyncNotes {
             }
         }
 
+        /// An emailed event you haven't said yes or no to.
+        public var isOpenInvite: Bool {
+            value("answer") == nil && pending.contains { $0.lowercased().hasPrefix("accept") }
+        }
+
+        public var isDeclined: Bool { value("answer") == "decline" }
+
         /// A level from the Gmail task's hint. Never above Critical: only you set alarms.
         public var hintedLevel: ImportanceLevel? {
             switch value("importance-hint")?.lowercased() {
@@ -72,6 +79,16 @@ public enum SyncNotes {
             }
         }
         return parsed
+    }
+
+    /// Your yes or no to an emailed event. The mail script in your Google account reads this line and sends the reply.
+    public static func answerInvite(_ notes: String?, accept: Bool) -> String {
+        guard let notes, let block = notes.range(of: marker, options: .backwards) else { return notes ?? "" }
+        let lines = notes[block.lowerBound...].components(separatedBy: "\n").map { line in
+            line.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("pending: accept")
+                ? "answer: \(accept ? "accept" : "decline")" : line
+        }
+        return notes[..<block.lowerBound] + lines.joined(separator: "\n")
     }
 
     public static func compose(userNotes: String, id: UUID, level: ImportanceLevel, fixed: Bool,

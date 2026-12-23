@@ -39,6 +39,10 @@ final class AppState {
     /// A reply to show because Shortcuts reported back about it.
     var openReply: UUID?
 
+    /// An emailed invite, open in its sheet, and the ones you said "Later" to since opening the app.
+    var openInvite: SyncReview?
+    var laterInvites: Set<String> = []
+
     /// Days that don't fit and are waiting for an answer. Shown as a badge.
     var overloadedDays: Set<String> = []
 

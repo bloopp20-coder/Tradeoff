@@ -73,10 +73,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let reviewDay = content.userInfo[EveningReview.dayKeyInfo] as? String
         let taskID = (content.userInfo["taskID"] as? String).flatMap(UUID.init)
         let action = response.actionIdentifier
+        let eventKey = content.userInfo[NotificationScheduler.eventKeyInfo] as? String
         Task { @MainActor in
+            if let eventKey {
+                AppDelegate.handleInvite(eventKey, action: action)
+                completionHandler()
+                return
+            }
             AppDelegate.handle(category: category, action: action, taskID: taskID, reviewDay: reviewDay)
             completionHandler()
         }
+    }
+
+    /// Accept or Decline from the notification itself. A plain tap opens the app, which shows the invite.
+    @MainActor
+    private static func handleInvite(_ eventKey: String, action: String) {
+        guard let review = HubSync.invites.first(where: { $0.eventKey == eventKey }) else { return }
+        let context = AppDelegate.container.mainContext
+        switch action {
+        case NotificationScheduler.acceptAction: HubSync.resolve(review, .yes, in: context)
+        case NotificationScheduler.declineAction: HubSync.resolve(review, .no, in: context)
+        default: AppState.shared.laterInvites.remove(review.id); return
+        }
+        NotificationScheduler.reschedule(in: context)
     }
 
     @MainActor

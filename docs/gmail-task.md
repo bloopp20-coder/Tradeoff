@@ -1,4 +1,27 @@
-# Gmail → Tradeoff calendar: the scheduled Claude task
+# Email invites: the script in your Google account
+
+Since 23 Dec 2026, `google/TradeoffMail.gs` replaces the hourly Claude task described further down.
+It runs once a minute in Noam's own Google account (Google Apps Script), because the Claude task can only run hourly.
+
+| Email | What happens |
+| --- | --- |
+| Clear day and time, you're free | Event in the Tradeoff calendar with `pending: accept`. The app asks; `answer: accept` or `answer: decline` goes back through the calendar, and the script emails the sender. |
+| Clashes with your day | A reply offering up to 3 free times goes out by itself, 1 to 2 minutes after the email arrived. The conversation gets the Gmail label Tradeoff/Answered. |
+| Clash with an unclear hour ("at 9"), or a second clash in one conversation | The app asks, and shows what it overlaps. |
+| Move or cancellation | The app asks. If you hadn't answered the invite yet, the question is updated or removed. |
+| No clear day and time, newsletters, automatic mail | Nothing. |
+
+Limits: at most one automatic reply per conversation and 20 a day. A reply is marked before it's sent, so it can fail
+but never go out twice. Emails are read by rules (English and Hebrew), not by AI. Google allows a personal account 90
+minutes of script time a day, about 3.7 seconds a run. iOS decides when it fetches Google calendars, so the question can
+reach the iPhone later than the email; opening Tradeoff asks iOS to fetch.
+
+Setup: script.google.com › New project, paste `TradeoffMail.gs`, choose `setup`, Run, allow access. `stop` turns it off.
+Tests: `node --test google/TradeoffMail.test.js`. The two must never run together: pause the Claude task first.
+
+---
+
+# Before: the scheduled Claude task (hourly, drafts only)
 
 An hourly Claude cloud task reads new Gmail and keeps the **Tradeoff** Google Calendar up to date.
 Tradeoff on the iPhone then picks the events up through Calendar sync (Phase 4) and asks you about
