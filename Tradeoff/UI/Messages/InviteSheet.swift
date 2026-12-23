@@ -21,8 +21,19 @@ struct InviteSheet: View {
                     InviteDetails(review: review)
                 }
                 if isClash { timesSection }
+                if let choices = review.choices {
+                    Section("Which one works for you?") {
+                        ForEach(choices, id: \.self) { time in
+                            Button(time.formatted(.dateTime.weekday(.wide).day().month(.abbreviated).hour().minute()), systemImage: "checkmark") {
+                                HubSync.pick(time, for: review, in: context)
+                                NotificationScheduler.reschedule(in: context)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
                 Section {
-                    Button(isClash ? "Accept anyway" : "Accept", systemImage: "checkmark") { answer(.yes) }
+                    if review.choices == nil { Button(isClash ? "Accept anyway" : "Accept", systemImage: "checkmark") { answer(.yes) } }
                     Button("Decline", systemImage: "xmark", role: .destructive) { answer(.no) }
                 }
             }
@@ -31,8 +42,6 @@ struct InviteSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
         }
         .onAppear { if isClash && offer == nil { offer = HubSync.clashOffer(for: review, in: context) } }
-        // Swiped away or "Later": it waits in Settings › Connections, and is asked again next time the app starts.
-        .onDisappear { AppState.shared.laterInvites.insert(review.id) }
     }
 
     @ViewBuilder private var timesSection: some View {
@@ -85,7 +94,7 @@ struct InviteDetails: View {
             Label("Overlaps \(title)", systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
         }
         if let yes = review.replyText, let no = review.declineText {
-            Text("Accept emails: “\(yes)”\nDecline emails: “\(no)”").font(.footnote).foregroundStyle(.secondary)
+            Text("\(review.choices == nil ? "Accept" : "A yes") emails: “\(yes)”\(review.choices == nil ? "" : " (with the time you choose)")\nDecline emails: “\(no)”").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }

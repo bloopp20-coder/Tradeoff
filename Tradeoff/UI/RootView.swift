@@ -106,7 +106,12 @@ struct RootView: View {
             // Discarded: nothing left to show.
             .onChange(of: ReplyOutbox.shared.reply(target.id) == nil) { _, gone in if gone { appState.openReply = nil } }
         }
-        .sheet(item: Binding(get: { appState.openInvite }, set: { appState.openInvite = $0 }), onDismiss: openInvite) {
+        .sheet(item: Binding(get: { appState.openInvite }, set: { next in
+            // Swiped away or "Later": it waits in Settings › Connections, and is asked again next time the app starts.
+            // Noted before the sheet closes, or `onDismiss` would open the same one again.
+            if next == nil, let closed = appState.openInvite { appState.laterInvites.insert(closed.id) }
+            appState.openInvite = next
+        }), onDismiss: openInvite) {
             InviteSheet(review: $0)
         }
         .onChange(of: appState.syncReviewCount) { openInvite() }
@@ -214,7 +219,9 @@ struct RootView: View {
     /// Asks about the next emailed invite, one at a time.
     private func openInvite() {
         guard onboarded, scenePhase == .active, !isBusy else { return }
-        appState.openInvite = HubSync.invites.first { !appState.laterInvites.contains($0.id) }
+        guard let invite = HubSync.invites.first(where: { !appState.laterInvites.contains($0.id) }) else { return }
+        appState.openInvite = invite
+        HubSync.showingHere(invite)
     }
 
     /// Opens the oldest message you shared, one at a time.

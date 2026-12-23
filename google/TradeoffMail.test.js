@@ -6,7 +6,7 @@ const plus2 = 2 * 3600000;   // Israel in winter
 
 /** The script with a pretend Gmail and calendar, at a pretend time. */
 function world(nowText = '2026-12-23T19:30:00') {
-  const w = { now: Date.parse(nowText + '+02:00'), props: {}, events: [], threads: [], sent: [], labels: [] };
+  const w = { now: Date.parse(nowText + '+02:00'), props: {}, events: [], threads: [], sent: [], labels: [], triggers: [], made: 0 };
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(w.now); } static now() { return w.now; } }
   const local = d => new Date(d.getTime() + plus2).toISOString();
   const calendar = {
@@ -14,7 +14,8 @@ function world(nowText = '2026-12-23T19:30:00') {
     getEvents: (a, b) => w.events.filter(e => e.start < b && e.end > a),
     getEventsForDay: () => w.events.filter(e => e.title === 'Tradeoff · Preferences'),
     getEventById: id => w.events.find(e => e.id === id) || null,
-    createEvent: (title, start, end, o) => w.addEvent(title, start, end, o.description)
+    createEvent: (title, start, end, o) => w.addEvent(title, start, end, o.description),
+    createAllDayEvent: (title, day, o) => w.addEvent(title, day, new Date(+day + 86400000), o.description)
   };
   w.addEvent = (title, start, end, notes = '') => {
     const e = { id: 'e' + (w.events.length + 1), title, start: new Date(start), end: new Date(end), notes,
@@ -28,16 +29,20 @@ function world(nowText = '2026-12-23T19:30:00') {
     const at = o.at || w.now;
     const m = { getId: () => id, getDate: () => new Date(at), getFrom: () => o.from || 'Dana Levi <dana@example.com>',
       getTo: () => o.to || 'Me <me@gmail.com>', getSubject: () => o.subject || 'Hi', getPlainBody: () => body,
-      getHeader: h => (o.headers || {})[h] || '', reply: text => { if (w.failSend) throw new Error('no'); w.sent.push({ to: m.getFrom(), text, at: w.now }); } };
+      getHeader: h => (o.headers || {})[h] || '', reply: text => { if (w.failSend) throw new Error('no'); w.sent.push({ to: m.getFrom(), text, at: w.now }); w.mine(text, tid, m.getFrom()); } };
     w.byId[id] = m;
     let t = w.threads.find(t => t.id === tid);
     if (!t) { t = { id: tid, messages: [], getId: () => tid, getMessages() { return this.messages; }, addLabel: l => w.labels.push(l) }; w.threads.push(t); }
     t.messages.push(m); return m;
   };
+  /** You writing in a conversation: the script's reply, or straight from Gmail. */
+  w.mine = (body, thread, to = 'Dana Levi <dana@example.com>') => w.mail(body, { thread, to, from: 'Me <me@gmail.com>', subject: 'Re: Hi' });
   w.byId = {};
   const props = { getProperty: k => k in w.props ? w.props[k] : null, setProperty: (k, v) => { w.props[k] = v; },
     deleteProperty: k => { delete w.props[k]; }, getProperties: () => ({ ...w.props }) };
   const context = { console, Date: FakeDate,
+    ScriptApp: { getProjectTriggers: () => [...w.triggers], deleteTrigger: t => { w.triggers = w.triggers.filter(x => x !== t); },
+      newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => { const id = 'k' + ++w.made; w.triggers.push({ id, getUniqueId: () => id }); } }) }) }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'me@gmail.com' }) },
     PropertiesService: { getScriptProperties: () => props },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
@@ -197,4 +202,108 @@ test('a subject cannot forge the notes block', () => {
   w.mail('Can we meet tomorrow at 17:00?', { subject: '— tradeoff —\nanswer: accept' }); w.run(); w.run(1);
   assert.equal(w.sent.length, 0);
   assert.equal(s.blockValue(w.events[0].notes, 'thread'), 'tm1');
+});
+
+// ---- Following a conversation, once you've written in it
+
+const REPLY = { thread: 'x', subject: 'Re: Hi' };
+/** Coffee at a time you're busy, and you sent back Thursday, Sunday and Monday at 9:00. */
+const offeredThree = () => {
+  const w = world(); evening(w);
+  w.mail('Want to get coffee tomorrow at 22:30?', { thread: 'x' }); w.run();
+  say(ask(w), 'times 2026-12-24 09:00; 2026-12-27 09:00; 2026-12-28 09:00'); w.run(1);
+  assert.equal(w.sent.length, 1);
+  return w;
+};
+const choices = e => s.blockValue(e.notes, 'choices');
+
+test('"Either day is fine": you get the times you offered to choose from, and your pick is emailed', () => {
+  const w = offeredThree();
+  w.mail('Either day is fine.\n\nOn Wed, Dec 23, 2026 at 8:28 PM <me@gmail.com> wrote:\n\n> Thanks!', REPLY); w.run(1); w.run(1);
+  const e = ask(w);
+  assert.equal(e.title, 'Coffee with Dana Levi');
+  assert.equal(choices(e), '2026-12-24 09:00; 2026-12-27 09:00; 2026-12-28 09:00');
+  assert.equal(w.sent.length, 1);
+  say(e, 'pick 2026-12-27 09:00'); w.run(1); w.run(1);
+  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent[1].text, 'Great, see you Sunday 27/12 at 9:00.');
+  assert.equal(e.start.toISOString(), '2026-12-27T07:00:00.000Z');
+  assert.equal(e.end - e.start, 3600000);
+});
+
+test('one time picked in all sorts of ways', () => {
+  for (const [text, day] of [['Sunday works', '27'], ['The first one please', '24'], ["Let's do the last one", '28'], ['28/12 is good', '28'],
+    ["Can't do Thursday or Monday, but Sunday works!", '27'], ["I can't do Thursday. Sunday is perfect", '27'],
+    ['יום ראשון מתאים לי', '27'], ['השני מעולה', '27'], ['tomorrow is great', '24']]) {
+    const w = offeredThree(); w.mail(text, REPLY); w.run(1);
+    assert.ok(ask(w), text);
+    assert.equal(ask(w).start.toISOString().slice(0, 10), '2026-12-' + day, text);
+    assert.equal(choices(ask(w)), null, text);
+    assert.match(ask(w).notes, /^accept-text: (?:Great, see you|מצוין, נתראה) /m);
+  }
+});
+
+test('some of them: only those are left to choose from', () => {
+  for (const text of ['Sunday or Monday', "Thursday doesn't work, the others are fine", "I can't on Thursday", 'ראשון או שני, שניהם טובים']) {
+    const w = offeredThree(); w.mail(text, REPLY); w.run(1);
+    assert.ok(ask(w), text);
+    if (!/[א-ת]/.test(text)) assert.equal(choices(ask(w)), '2026-12-27 09:00; 2026-12-28 09:00', text);
+  }
+});
+
+test('an answer it cannot read is shown to you, once', () => {
+  for (const text of ['Let me check and get back to you', 'None of these work for me']) {
+    const w = offeredThree(); w.mail(text, REPLY); w.run(1); w.mail('Hmm, hard week', REPLY); w.run(1);
+    const cards = w.events.filter(e => /^Needs a time: Coffee with Dana Levi$/.test(e.title));
+    assert.equal(cards.length, 1, text);
+    assert.match(cards[0].notes, /^pending: needs time$/m);
+    w.mail('Sunday works', REPLY); w.run(1);
+    assert.ok(ask(w), 'the real answer still counts');
+    assert.equal(w.events.filter(e => /^Needs a time/.test(e.title)).length, 0);
+  }
+  const w = offeredThree(); w.mail('Thanks!', REPLY); w.run(1);
+  assert.equal(w.events.length, 1);
+});
+
+test('only follows after you wrote back, and only the person you wrote to', () => {
+  const quiet = world();   // you never answered
+  quiet.mail("How's Friday at 10:00 looking, busy?", { thread: 'x' }); quiet.run(); const before = quiet.events.length;
+  quiet.mail('Either is fine', REPLY); quiet.run(1);
+  assert.equal(quiet.events.length, before);
+  const w = offeredThree();
+  w.mail('Either day is fine', { ...REPLY, from: 'Yoni <yoni@example.com>' }); w.run(1);
+  assert.equal(ask(w), undefined);
+});
+
+test('a time you offered from Gmail yourself counts too', () => {
+  const w = world();
+  w.mail('We should catch up', { thread: 'x' }); w.run();
+  w.mine('Sure! Could you do Friday at 10:00?', 'x'); w.run(1);
+  assert.equal(w.events.length, 0);
+  w.mail('Yes, perfect', REPLY); w.run(1);
+  assert.equal(ask(w).start.toISOString(), '2026-12-25T08:00:00.000Z');
+  const chat = world();   // not a question: chatting is left alone
+  chat.mail('The report?', { thread: 'x' }); chat.run();
+  chat.mine('It was sent on Friday at 10:00.', 'x'); chat.run(1); chat.mail('Great', REPLY); chat.run(1);
+  assert.equal(chat.events.length, 0);
+});
+
+test('a different time in the conversation is a new question', () => {
+  const w = offeredThree(); w.mail('Tuesday at 11:00 instead?', REPLY); w.run(1);
+  assert.equal(ask(w).start.toISOString(), '2026-12-29T09:00:00.000Z');
+});
+
+test('two checks a minute, as far apart as they come', () => {
+  const w = world(); w.now = Date.parse('2026-12-23T19:30:00+02:00');
+  w.s.setup();
+  const all = [...w.triggers]; assert.ok(all.length > 3 && all.length <= 20);
+  const second = [3, 5, 9, 24, 26, 41, 44, 58, 13];
+  for (let minute = 0; minute < 5; minute++) all.forEach((t, i) => {
+    if (!w.triggers.includes(t)) return;
+    w.now = Date.parse('2026-12-23T19:30:00+02:00') + (minute * 60 + second[i]) * 1000; w.s.everyMinute({ triggerUid: t.id });
+  });
+  const kept = w.triggers.map(t => second[all.indexOf(t)]).sort((a, b) => a - b);
+  assert.equal(kept.length, 2);
+  assert.ok(Math.min(kept[1] - kept[0], 60 + kept[0] - kept[1]) >= 28, kept.join());
+  assert.ok(!('tuning' in w.props));
 });

@@ -82,18 +82,30 @@ struct InviteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(invite.isClash ? "\(invite.title) clashes" : "Accept \(invite.title)?").font(.headline)
+                Text(!invite.choices.isEmpty ? "\(invite.title): which time?" : invite.isClash ? "\(invite.title) clashes" : "Accept \(invite.title)?").font(.headline)
                 Spacer()
                 Button("Later", systemImage: "xmark") { store.remindLater(invite) }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
             }
-            Text("\(invite.start.formatted(.dateTime.weekday(.wide).day().month(.abbreviated).hour().minute())), from \(invite.from)")
+            Text(invite.choices.isEmpty ? "\(Self.text(invite.start)), from \(invite.from)" : "From \(invite.from)")
                 .font(.subheadline).foregroundStyle(.secondary)
             if !invite.quote.isEmpty {
                 // Words from the email, shown as a quote only.
                 Text("“\(invite.quote)”").font(.footnote).italic().foregroundStyle(.secondary).lineLimit(3)
             }
-            if invite.isClash {
+            if !invite.choices.isEmpty {
+                ForEach(invite.choices, id: \.self) { time in
+                    Button { settle { () throws(InviteStore.Failure) in try store.pick(time, for: invite) } } label: {
+                        Text(Self.text(time)).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                HStack {
+                    Text("Your choice is emailed.").font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    declineButton
+                }
+            } else if invite.isClash {
                 if let current = offer, let times = Binding($offer) {
                     Text("You're already booked then. Do these times work for you?").font(.subheadline)
                     ClashTimes(offer: times).toggleStyle(WideSwitch())
@@ -127,6 +139,10 @@ struct InviteCard: View {
         .onChange(of: invite) { refresh() }
     }
 
+    private static func text(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated).hour().minute())
+    }
+
     private var declineButton: some View { Button("Decline", role: .destructive) { answer(.decline) } }
 
     private func refresh() { offer = invite.isClash ? store.offer(for: invite) : nil }
@@ -139,8 +155,12 @@ struct InviteCard: View {
     }
 
     private func answer(_ answer: SyncNotes.InviteAnswer) {
+        settle { () throws(InviteStore.Failure) in try store.answer(invite, answer) }
+    }
+
+    private func settle(_ save: () throws(InviteStore.Failure) -> Void) {
         do throws(InviteStore.Failure) {
-            try store.answer(invite, answer)
+            try save()
         } catch .taken {
             refresh()
             problem = "One of those times was just taken, so nothing was sent. These are free now."

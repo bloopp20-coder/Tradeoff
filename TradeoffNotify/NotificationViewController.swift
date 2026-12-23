@@ -41,7 +41,7 @@ final class NotificationViewController: UIViewController, @preconcurrency UNNoti
         let content = notification.request.content
         eventKey = content.userInfo[ClashNotice.eventKeyInfo] as? String
         model.title = content.title
-        model.detail = content.body.components(separatedBy: " Hold to")[0]   // already held
+        model.detail = content.body.components(separatedBy: " Free instead:")[0].components(separatedBy: " Hold to")[0]   // it's open, with the times below
         model.offer = (content.userInfo[ClashNotice.offerInfo] as? Data).flatMap { try? JSONDecoder().decode(ClashOffer.self, from: $0) }
         refreshButtons()
     }

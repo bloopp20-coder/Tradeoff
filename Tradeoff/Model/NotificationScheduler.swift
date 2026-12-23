@@ -71,30 +71,58 @@ enum NotificationScheduler {
                                         icon: UNNotificationActionIcon(systemImageName: "paperplane"))
         let clash = UNNotificationCategory(identifier: ClashNotice.category, actions: [send, decline],
                                            intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, reminder, review, leave, arrived, invite, clash])
+        // They agreed to several of your times: each is a button, so every such invite needs a set of its own.
+        let picks = HubSync.invites.compactMap { review -> UNNotificationCategory? in
+            guard let choices = review.choices else { return nil }
+            let times = choices.prefix(3).map { time in
+                UNNotificationAction(identifier: pickPrefix + String(Int(time.timeIntervalSince1970)), title: when(time),
+                                     options: [.authenticationRequired], icon: UNNotificationActionIcon(systemImageName: "checkmark"))
+            }
+            return UNNotificationCategory(identifier: pickPrefix + review.id, actions: times + [decline], intentIdentifiers: [], options: [])
+        }
+        center.setNotificationCategories(Set([checkIn, reminder, review, leave, arrived, invite, clash] + picks))
     }
 
-    /// Someone emailed a time: asks at once, with Accept and Decline on the notification.
-    static func invite(_ review: SyncReview, offer: ClashOffer?) {
+    static let pickPrefix = "PICK|"
+
+    private static func when(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+    }
+
+    /// Someone emailed a time: asks with the answers on the notification, and says in it what they are, so you see them
+    /// on the Lock Screen before opening anything. `at` is for when your Mac is already asking.
+    static func invite(_ review: SyncReview, offer: ClashOffer?, at: Date? = nil) {
         guard let key = review.eventKey else { return }
         let content = UNMutableNotificationContent()
-        let clash = offer != nil
         let address = review.replyTo ?? "an email"
         let name = address.prefix { $0 != "<" }.trimmingCharacters(in: .whitespaces)
         let sender = name.isEmpty ? address : name
-        content.title = clash ? "\(review.title) clashes" : "Accept \(review.title)?"
-        let when = review.start?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? ""
-        content.body = "\(when), from \(sender). \(clash ? "Hold to pick free times to offer instead." : "Your answer is emailed back.")"
+        let start = review.start.map(when) ?? ""
+        if let choices = review.choices {
+            content.title = "\(review.title): which time?"
+            content.body = "\(sender) can make \(choices.map(when).formatted(.list(type: .or)))."
+            content.subtitle = "Hold to choose"
+        } else if let offer {
+            content.title = "\(review.title) clashes"
+            let free = offer.times.compactMap { WallClock.date(dayKey: $0.key, minute: $0.start, zoneID: offer.zoneID) }.map(when)
+            content.body = "\(start), from \(sender)." + (free.isEmpty ? "" : " Free instead: \(free.joined(separator: " · ")).")
+            content.subtitle = "Hold to choose and send"
+        } else {
+            content.title = "Accept \(review.title)?"
+            content.body = "\(start), from \(sender)."
+            content.subtitle = "Hold to accept or decline"
+        }
         content.sound = .default
-        content.categoryIdentifier = clash ? ClashNotice.category : inviteCategory
+        content.categoryIdentifier = review.choices != nil ? pickPrefix + review.id : offer != nil ? ClashNotice.category : inviteCategory
         content.userInfo = [eventKeyInfo: key]
         if let offer { content.userInfo[ClashNotice.offerInfo] = try? JSONEncoder().encode(offer) }
         center.add(UNNotificationRequest(identifier: "invite-\(key)", content: content,
-                                         trigger: nil))   // at once: `reschedule` clears everything still pending
+                                         trigger: at.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0.timeIntervalSinceNow), repeats: false) }))
     }
 
     static func clearInvite(_ review: SyncReview) {
         center.removeDeliveredNotifications(withIdentifiers: ["invite-\(review.eventKey ?? "")"])
+        center.removePendingNotificationRequests(withIdentifiers: ["invite-\(review.eventKey ?? "")"])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -242,6 +270,7 @@ enum NotificationScheduler {
         for (_, request) in requests.sorted(by: { $0.0 < $1.0 }).prefix(limit) {
             center.add(request)
         }
+        HubSync.ringInvites(in: context, now: now)   // the ones waiting for your Mac were cleared too
 
         // Record any question not yet turned into sound, then schedule again so the notifications use it.
         SpokenSounds.finish(keeping: spokenLines) { reschedule(in: context) }

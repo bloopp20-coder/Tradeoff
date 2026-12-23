@@ -1,24 +1,39 @@
 # Email invites: the script in your Google account
 
 Since 23 Dec 2026, `google/TradeoffMail.gs` replaces the hourly Claude task described further down.
-It runs once a minute in Noam's own Google account (Google Apps Script), because the Claude task can only run hourly.
+It runs every 30 seconds in Noam's own Google account (Google Apps Script), because the Claude task can only run hourly.
 
 | Email | What happens |
 | --- | --- |
 | Clear day and time, you're free | Event in the Tradeoff calendar with `pending: accept`. The app asks; `answer: accept` or `answer: decline` goes back through the calendar, and the script emails the sender. |
 | Clashes with your day | The same question, but the app shows up to 3 times that are free in Tradeoff right now. You turn off any you don't want and tap Send; they are checked once more, and `answer: times …` goes back through the calendar. Only then is the reply written and emailed. |
 | Move or cancellation | The app asks. If you hadn't answered the invite yet, the question is updated or removed. |
+| They answer the times you sent ("Either day is fine", "Sunday works", "the second one", "none of these") | Read against the times in your own last message. One fits: Accept or Decline. Several fit: you choose which (`choices: …`, then `answer: pick 2026-12-27 09:00`), and "Great, see you …" is emailed. Unclear or none: a "Needs a time" question, never silence. |
 | No clear day and time, newsletters, automatic mail | Nothing. |
 
 Nothing is sent without an answer in the app (Noam, 23 Dec 2026; an earlier version answered clashes by itself).
 An answer is marked before it's sent, so it can fail but never go out twice. If an approved time has passed before the
 answer reaches Google, nothing is sent and you're asked again. Emails are read by rules (English and Hebrew), not by AI. Google allows a personal account 90
-minutes of script time a day, about 3.7 seconds a run. iOS decides when it fetches Google calendars, so the question can
+minutes of script time a day. A run takes about 1.4 seconds, so two a minute use about 67; three would come too close, and
+past the limit nothing runs until the next day. A Google timer rings once a minute at a second Google picks, so `setup` starts nine
+and `tune` keeps the two furthest apart three minutes later. iOS decides when it fetches Google calendars, so the question can
 reach the iPhone later than the email; opening Tradeoff asks iOS to fetch.
+
+A conversation is only followed after you've written in it (from Tradeoff or straight from Gmail), and only for the person
+you wrote to (Noam, 23 Dec 2026). New emails are still checked for invitations.
+
+**Which device asks:** the one you used last (`DeviceTurn` in SwapEngine). The Mac shows the card while its keyboard or mouse was
+used in the last 2 minutes, and writes `on: mac <time>` in the event, so the iPhone stays quiet for 5 minutes. When you leave the Mac
+the card goes away and the event says `on: iphone`, which ends the wait. iOS never tells an app that the iPhone is in use, only that
+Tradeoff itself is open; then it takes the question over.
+
+**What limits the speed on the iPhone:** with Tradeoff closed, iOS decides when it runs in the background and when it fetches Google
+calendars (15 minutes at best). Instant delivery to a closed app needs push notifications, which need the paid Apple Developer
+Program and something that sends the push. Without that, a Shortcuts automation can run "Sync Tradeoff", e.g. when Gmail is opened.
 
 The same question on three screens, and the first answer settles it on all of them (an event that has an answer can't get another):
 - **iPhone app**: the invite sheet.
-- **iPhone notification** (`TradeoffNotify`): hold it for the switches and Send. Turning a time off changes Send into "Show other times", which swaps it and asks again.
+- **iPhone notification** (`TradeoffNotify`): the free times are written on it, also on the Lock Screen. Hold it for the switches and Send, or a button per time when you choose one (iOS shows buttons only after a hold). Turning a time off changes Send into "Show other times", which swaps it and asks again.
 - **Mac** (`TradeoffMac`, a menu bar app): a card in the top right corner. It reads the Tradeoff calendar that macOS syncs with the
   Google account in System Settings › Internet Accounts, and knows when you're busy from the "Tradeoff · Preferences" event the
   iPhone writes (times only, never what). If that's over 2 days old it asks you to open Tradeoff on the iPhone instead of offering times.

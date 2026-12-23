@@ -1,5 +1,6 @@
 import AppKit
 import EventKit
+import OSLog
 import SwapEngine
 
 /// An emailed time waiting for your answer.
@@ -13,6 +14,9 @@ struct Invite: Identifiable, Equatable {
     var acceptText: String?
     var declineText: String?
     var isClash: Bool
+    /// They agreed to these times you offered, and you're free: you choose one.
+    var choices: [Date] = []
+    var turn: DeviceTurn?
 }
 
 /// Watches the Tradeoff calendar for invitations. The iPhone watches the same one, so whichever answers first settles
@@ -25,7 +29,10 @@ final class InviteStore {
     private(set) var status = "Starting…"
     @ObservationIgnored private let events = EKEventStore()
     @ObservationIgnored private var later: Set<String> = []
-    @ObservationIgnored private var timer: Timer?
+    /// The Mac's turn to show them: you're using it. See `DeviceTurn`.
+    private var here: Set<String> = []
+    @ObservationIgnored private var timers: [Timer] = []
+    @ObservationIgnored private let log = Logger(subsystem: "com.tradeoff.planner.mac", category: "invites")
     @ObservationIgnored private lazy var panel = InvitePanel(store: self)
 
     func start() {
@@ -38,9 +45,11 @@ final class InviteStore {
                 MainActor.assumeIsolated { InviteStore.shared.read() }
             }
             // Asks macOS to fetch from Google. It decides how often that really happens.
-            timer = .scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            timers = [.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
                 MainActor.assumeIsolated { InviteStore.shared.check() }
-            }
+            }, .scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+                MainActor.assumeIsolated { InviteStore.shared.followYou() }
+            }]
             check()
         }
     }
@@ -52,6 +61,7 @@ final class InviteStore {
 
     func showAll() {
         later = []
+        here = Set(invites.map(\.id))
         panel.update()
     }
 
@@ -60,7 +70,29 @@ final class InviteStore {
         panel.update()
     }
 
-    var shown: [Invite] { invites.filter { !later.contains($0.id) } }
+    var shown: [Invite] { invites.filter { here.contains($0.id) && !later.contains($0.id) } }
+
+    /// Shows invitations while you're using this Mac, and hands them to the iPhone when you leave it.
+    private func followYou() {
+        guard !invites.isEmpty else { return }
+        let now = Date.now
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        for invite in invites where !later.contains(invite.id) {
+            let shows = DeviceTurn.showsOnMac(lastInput: now - idle, turn: invite.turn, now: now)
+            guard shows != here.contains(invite.id) else { continue }
+            if shows { here.insert(invite.id) } else { here.remove(invite.id) }
+            hand(invite, to: shows ? .mac : .iphone)
+            panel.update()
+        }
+    }
+
+    /// Written into the event, where the iPhone sees it.
+    private func hand(_ invite: Invite, to device: DeviceTurn.Device) {
+        guard invite.turn?.device != device, let event = events.calendarItem(withIdentifier: invite.id) as? EKEvent,
+              let notes = SyncNotes.handing(event.notes, to: DeviceTurn(device, since: .now)) else { return }
+        event.notes = notes
+        do { try events.save(event, span: .thisEvent, commit: true) } catch { events.reset() }
+    }
 
     // MARK: Reading
 
@@ -86,27 +118,35 @@ final class InviteStore {
         let found = events.events(matching: events.predicateForEvents(withStart: now, end: now + 60 * 86_400, calendars: [calendar]))
             .filter { !$0.isAllDay && $0.startDate > now }
         let week = publishedWeek(in: calendar)
+        let known = Set(invites.map(\.id))
         invites = found.compactMap { event in
             let parsed = SyncNotes.parse(event.notes)
             guard parsed.isOpenInvite else { return nil }
+            let length = event.endDate.timeIntervalSince(event.startDate)
+            let choices = parsed.choices.compactMap { WallClock.date(dayKey: $0.key, minute: $0.start, zoneID: week?.zoneID ?? TimeZone.current.identifier) }
+                .filter { $0 > now && week?.isBusy(from: $0, to: $0 + length) != true && !overlaps(event, from: $0, to: $0 + length, in: calendar) }
             return Invite(id: event.calendarItemIdentifier, title: event.title ?? "An event", start: event.startDate, end: event.endDate,
                           from: parsed.value("from") ?? "an email", quote: parsed.userNotes,
                           acceptText: parsed.value("accept-text"), declineText: parsed.value("decline-text"),
-                          isClash: week?.isBusy(from: event.startDate, to: event.endDate) == true
-                            || overlaps(event, in: calendar))
+                          isClash: choices.isEmpty && (week?.isBusy(from: event.startDate, to: event.endDate) == true
+                            || overlaps(event, from: event.startDate, to: event.endDate, in: calendar)),
+                          choices: choices, turn: parsed.turn)
         }
+        for invite in invites where !known.contains(invite.id) { log.info("New invitation at \(now.formatted(.iso8601), privacy: .public)") }
         later.formIntersection(invites.map(\.id))
+        here.formIntersection(invites.map(\.id))
+        followYou()
         status = invites.isEmpty ? "No invitations waiting" : "\(invites.count) waiting for your answer"
         panel.update()
     }
 
     /// Something else in the Tradeoff calendar at that time. Routines and other calendars come from the published week.
-    private func overlaps(_ event: EKEvent, in calendar: EKCalendar) -> Bool {
-        events.events(matching: events.predicateForEvents(withStart: event.startDate, end: event.endDate, calendars: [calendar]))
+    private func overlaps(_ event: EKEvent, from start: Date, to end: Date, in calendar: EKCalendar) -> Bool {
+        events.events(matching: events.predicateForEvents(withStart: start, end: end, calendars: [calendar]))
             .contains { other in
                 let parsed = SyncNotes.parse(other.notes)
                 return !other.isAllDay && other.calendarItemIdentifier != event.calendarItemIdentifier
-                    && other.startDate < event.endDate && event.startDate < other.endDate
+                    && other.startDate < end && start < other.endDate
                     && !parsed.isOpenInvite && !parsed.isDeclined && !ImportanceRules.isWakeUp(other.title ?? "")
                     && !["Cancelled? ", "Conflict: "].contains { (other.title ?? "").hasPrefix($0) }
             }
@@ -125,6 +165,12 @@ final class InviteStore {
                           acceptText: invite.acceptText, zoneID: week.zoneID)
     }
 
+    /// One of the times they agreed to.
+    func pick(_ date: Date, for invite: Invite) throws(Failure) {
+        let zone = calendar.flatMap(publishedWeek)?.zoneID ?? TimeZone.current.identifier
+        try answer(invite, .pick(key: WallClock.key(for: date, zoneID: zone), start: WallClock.minute(of: date, zoneID: zone)))
+    }
+
     // MARK: Answering
 
     enum Failure: Error { case taken, notSaved }
@@ -138,7 +184,16 @@ final class InviteStore {
         guard let event = events.calendarItem(withIdentifier: invite.id) as? EKEvent else { throw .notSaved }
         if SyncNotes.parse(event.notes).isOpenInvite {   // otherwise the iPhone was first
             event.notes = SyncNotes.answerInvite(event.notes, answer)
-            if case .accept = answer {} else { event.title = "Declined: \(event.title ?? "")" }
+            switch answer {
+            case .accept: break
+            case .pick(let key, let start):
+                let zone = publishedWeek(in: event.calendar)?.zoneID ?? TimeZone.current.identifier
+                guard let date = WallClock.date(dayKey: key, minute: start, zoneID: zone) else { throw .notSaved }
+                let length = event.endDate.timeIntervalSince(event.startDate)
+                event.startDate = date
+                event.endDate = date + length
+            case .decline, .times: event.title = "Declined: \(event.title ?? "")"
+            }
             do { try events.save(event, span: .thisEvent, commit: true) } catch { events.reset(); throw .notSaved }
         }
         read()

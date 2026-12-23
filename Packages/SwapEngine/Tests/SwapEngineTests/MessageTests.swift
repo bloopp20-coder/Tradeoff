@@ -295,6 +295,35 @@ struct InviteTests {
         #expect(SyncNotes.parse(SyncNotes.answerInvite(notes, .times([]))).isDeclined)
     }
 
+    @Test func choosingOneOfTheTimesTheyAgreedTo() {
+        let several = SyncNotes.parse(notes + "\nchoices: 2026-12-24 09:00; 2026-12-27 18:30")
+        #expect(several.choices.map(\.key) == ["2026-12-24", "2026-12-27"] && several.choices.map(\.start) == [540, 1110])
+        #expect(SyncNotes.parse(notes).choices.isEmpty)
+        let picked = SyncNotes.parse(SyncNotes.answerInvite(notes, .pick(key: "2026-12-27", start: 1110)))
+        #expect(picked.value("answer") == "pick 2026-12-27 18:30")
+        #expect(!picked.isOpenInvite && !picked.isDeclined)   // so it goes on the timeline
+    }
+
+    @Test func theDeviceYouUsedLastHasTheQuestion() throws {
+        let now = Date(timeIntervalSince1970: 1_798_050_000)
+        let onMac = try #require(SyncNotes.handing(notes, to: DeviceTurn(.mac, since: now)))
+        #expect(SyncNotes.parse(onMac).turn == DeviceTurn(.mac, since: now))
+        let moved = try #require(SyncNotes.handing(onMac, to: DeviceTurn(.iphone, since: now + 60)))
+        #expect(SyncNotes.parse(moved).turn?.device == .iphone && SyncNotes.parse(moved).isOpenInvite)
+        #expect(moved.components(separatedBy: "\non: ").count == 2)   // replaced, not added
+        #expect(SyncNotes.handing(SyncNotes.answerInvite(notes, .accept), to: DeviceTurn(.mac, since: now)) == nil)
+
+        #expect(DeviceTurn.showsOnMac(lastInput: now - 5, turn: nil, now: now))
+        #expect(!DeviceTurn.showsOnMac(lastInput: now - 121, turn: nil, now: now))
+        #expect(!DeviceTurn.showsOnMac(lastInput: now - 60, turn: DeviceTurn(.iphone, since: now - 30), now: now))
+        #expect(DeviceTurn.showsOnMac(lastInput: now - 5, turn: DeviceTurn(.iphone, since: now - 30), now: now))
+
+        #expect(DeviceTurn.iPhoneRings(turn: nil, now: now) == now)
+        #expect(DeviceTurn.iPhoneRings(turn: DeviceTurn(.iphone, since: now), now: now) == now)
+        #expect(DeviceTurn.iPhoneRings(turn: DeviceTurn(.mac, since: now - 60), now: now) == now + 240)
+        #expect(DeviceTurn.iPhoneRings(turn: DeviceTurn(.mac, since: now - 900), now: now) == now)
+    }
+
     @Test func aTimeIsFreeOnlyInsideOneWindow() {
         let windows = [ReplyTimes.Window(key: "2026-12-24", start: 540, end: 660)]
         #expect(ReplyTimes.isFree(("2026-12-24", 600), length: 60, in: windows))

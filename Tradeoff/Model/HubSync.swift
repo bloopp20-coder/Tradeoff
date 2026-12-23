@@ -50,6 +50,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
     var declineText: String?
     /// For an invite: you already have something then, so you're shown free times to offer.
     var clash: Bool?
+    /// For an invite: they agreed to these times you offered, and you're free. You choose one.
+    var choices: [Date]?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -63,6 +65,7 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case .pendingCancel: "An email suggests \(title) is cancelled. Delete it?"
         case .replyWaiting: "A reply about \(title) is waiting in Gmail. Nothing is sent until you send it."
         case .conflictAsk: "\(title) clashes with something else. Keep it?"
+        case .invite where choices != nil: "\(title): they can make these times. Which one?"
         case .invite: "\(title)\(start.map { ", \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). \(clash == true ? "You're already booked then." : "Accept?")"
         }
     }
@@ -136,7 +139,7 @@ enum HubSync {
     private static func ask(_ review: SyncReview, in context: ModelContext = AppDelegate.container.mainContext) {
         guard !reviews.contains(review) else { return }
         reviews.append(review)
-        if review.kind == .invite { NotificationScheduler.invite(review, offer: review.clash == true ? clashOffer(for: review, in: context) : nil); return }
+        if review.kind == .invite { return }   // `ringInvites` notifies, on the device you're using
         NotificationScheduler.confirm("\(review.question) Answer in Settings › Connections.")
     }
 
@@ -265,6 +268,9 @@ enum HubSync {
         }
         reviews.removeAll { $0.kind == .invite && !invites.contains($0) }
         for review in invites.sorted(by: { ($0.start ?? now) < ($1.start ?? now) }) { ask(review, in: context) }
+        if !openInvites.isEmpty { NotificationScheduler.registerCategories() }   // the times are buttons
+        ringInvites(turns: Dictionary(openInvites.compactMap { open in open.parsed.turn.map { (open.key, $0) } },
+                                      uniquingKeysWith: { a, _ in a }), in: context, now: now)
 
         // 3. Tradeoff tasks not in the calendar yet.
         for task in unlinkedTasks where !linkedTasks.contains(task.id) && !isPending(taskID: task.id) {
@@ -438,10 +444,62 @@ enum HubSync {
 
     static var invites: [SyncReview] { reviews.filter { $0.kind == .invite } }
 
+    private static let ringsKey = "hub.inviteRings"
+
+    /// Notifies about each open invite once: now, or a few minutes from now if your Mac is showing it. When the Mac
+    /// hands it over (you left it), the wait ends.
+    static func ringInvites(turns: [String: DeviceTurn]? = nil, in context: ModelContext, now: Date = .now) {
+        var rings = UserDefaults.standard.dictionary(forKey: ringsKey) as? [String: Date] ?? [:]
+        let open = invites
+        rings = rings.filter { id, _ in open.contains { ringID($0) == id } }
+        for review in open {
+            let id = ringID(review), planned = rings[id]
+            if let planned, planned <= now { continue }   // already rang
+            // Called without `turns`, it only puts back what is still waiting.
+            guard let at = turns.map({ DeviceTurn.iPhoneRings(turn: $0[review.eventKey ?? ""], now: now) }) ?? planned else { continue }
+            rings[id] = at
+            NotificationScheduler.invite(review, offer: review.clash == true ? clashOffer(for: review, in: context) : nil,
+                                         at: at > now ? at : nil)
+        }
+        UserDefaults.standard.set(rings, forKey: ringsKey)
+    }
+
+    /// A changed question (another time, or now a clash) rings again.
+    private static func ringID(_ review: SyncReview) -> String {
+        "\(review.id)|\(review.start?.timeIntervalSince1970 ?? 0)|\(review.clash == true)|\(review.choices?.count ?? 0)"
+    }
+
+    /// Tradeoff is open on this iPhone and showing the question, so the Mac doesn't also pop up.
+    static func showingHere(_ review: SyncReview) {
+        guard let key = review.eventKey, let calendar = linkedCalendar, let event = lookUp(key, in: calendar),
+              let notes = SyncNotes.handing(event.notes, to: DeviceTurn(.iphone, since: .now)) else { return }
+        event.notes = notes
+        try? store.save(event, span: .thisEvent, commit: true)
+    }
+
+    /// One of the times they agreed to. The event moves there and your yes is emailed.
+    static func pick(_ start: Date, for review: SyncReview, in context: ModelContext) {
+        reviews.removeAll { $0 == review }
+        if let key = review.eventKey, let calendar = linkedCalendar, let event = lookUp(key, in: calendar),
+           SyncNotes.parse(event.notes).isOpenInvite {
+            let length = event.endDate.timeIntervalSince(event.startDate)
+            event.startDate = start
+            event.endDate = start + length
+            answerInvite(event, .pick(key: WallClock.key(for: start, zoneID: AppClock.zoneID),
+                                      start: WallClock.minute(of: start, zoneID: AppClock.zoneID)))
+            try? store.commit()
+        }
+        NotificationScheduler.clearInvite(review)
+        sync(in: context)
+    }
+
     private static func answerInvite(_ event: EKEvent, _ answer: SyncNotes.InviteAnswer) {
         guard SyncNotes.parse(event.notes).isOpenInvite else { return }   // already answered on the Mac: the first answer counts
         event.notes = SyncNotes.answerInvite(event.notes, answer)
-        if case .accept = answer {} else { event.title = "Declined: \(event.title ?? "")" }
+        switch answer {
+        case .accept, .pick: break
+        case .decline, .times: event.title = "Declined: \(event.title ?? "")"
+        }
         try? store.save(event, span: .thisEvent, commit: false)
     }
 
@@ -465,7 +523,17 @@ enum HubSync {
         var review = SyncReview(kind: .invite, eventKey: eventKey, title: event.title ?? "An event", detail: parsed.userNotes,
                    replyTo: parsed.value("from"), replyText: parsed.value("accept-text"),
                    start: event.startDate, end: event.endDate, declineText: parsed.value("decline-text"))
-        review.clash = !clashes(with: review, in: context).isEmpty
+        let choices = parsed.choices.compactMap { WallClock.date(dayKey: $0.key, minute: $0.start, zoneID: AppClock.zoneID) }
+        let length = event.endDate.timeIntervalSince(event.startDate)
+        // Your day may have filled up since you offered them.
+        let free = choices.filter { start in
+            var one = review
+            one.start = start
+            one.end = start + length
+            return start > .now && clashes(with: one, in: context).isEmpty
+        }
+        if !free.isEmpty { review.choices = free }
+        review.clash = free.isEmpty && !clashes(with: review, in: context).isEmpty
         return review
     }
 
@@ -490,6 +558,19 @@ enum HubSync {
     /// Asks iOS to fetch from Google now. It decides whether it's time; new events then arrive by themselves.
     static func fetch() {
         if isLinked { store.refreshSourcesIfNecessary() }
+    }
+
+    /// The same, and waits for the answer. Without waiting, a sync while Tradeoff is closed reads the calendar before
+    /// the news is in it, and iOS suspends the app right after.
+    static func fetchAndWait(_ limit: Duration = .seconds(15)) async {
+        guard isLinked else { return }
+        let (news, arrived) = AsyncStream<Void>.makeStream()
+        let watching = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: nil) { _ in arrived.yield() }
+        let timeout = Task { try? await Task.sleep(for: limit); arrived.finish() }
+        fetch()
+        for await _ in news { break }
+        timeout.cancel()
+        NotificationCenter.default.removeObserver(watching)
     }
 
     // MARK: Pieces
@@ -735,14 +816,14 @@ extension HubSync {
     /// The background run: sync, then refresh reminders so moved events ring at their new time.
     static func backgroundSync() async {
         let context = AppDelegate.container.mainContext
-        fetch()
+        scheduleBackgroundSync()   // first, so there's a next time even if iOS ends this one early
+        await fetchAndWait()
         sync(in: context)
         // Fresh drive times, so a leave-by alert moves earlier if the drive got longer.
         await withCheckedContinuation { continuation in
             TravelService.refresh(in: context) { continuation.resume() }
         }
         NotificationScheduler.reschedule(in: context)
-        scheduleBackgroundSync()
     }
 }
 
@@ -755,7 +836,7 @@ struct SyncTradeoffIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard HubSync.isLinked else { return .result(dialog: "Tradeoff isn't linked to a calendar yet.") }
         let context = AppDelegate.container.mainContext
-        HubSync.fetch()
+        await HubSync.fetchAndWait()
         let summary = HubSync.sync(in: context)
         await withCheckedContinuation { continuation in
             TravelService.refresh(in: context) { continuation.resume() }
@@ -821,6 +902,12 @@ extension HubSync {
               notes: "Want to get coffee tomorrow at 11:30?\n\n" + block("sample-e", "social", [
                 "pending: accept", "accept-text: Works for me, see you tomorrow at 11:30.",
                 "decline-text: Thanks for asking, but I can't make it."]))
+        // They agreed to three of your times: you choose one.
+        let agreed = [2, 3, 4].compactMap { cal.date(byAdding: .day, value: $0, to: tomorrow)?.addingTimeInterval(9 * 3600) }
+        event("Lunch with Yoni", start: agreed[0], minutes: 60,
+              notes: "Either day is fine.\n\n" + block("sample-f", "social", [
+                "pending: accept", "accept-text: Great, see you then.", "decline-text: Thanks for asking, but I can't make it.",
+                "choices: " + agreed.map { "\(WallClock.key(for: $0, zoneID: AppClock.zoneID)) 09:00" }.joined(separator: "; ")]))
         // A clash the task answered with a draft (Phase 7). Two of the offered times are the earliest free slots.
         let free = sampleFreeTimes()
         event("Conflict: Party at Yoni's", start: tomorrow.addingTimeInterval(11 * 3600), minutes: 60,

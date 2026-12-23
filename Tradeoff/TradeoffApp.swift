@@ -99,6 +99,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 // One was taken since the notification arrived: nothing was sent, so ask again with fresh times.
                 NotificationScheduler.invite(review, offer: HubSync.clashOffer(for: review, in: context))
             }
+        case _ where action.hasPrefix(NotificationScheduler.pickPrefix):
+            guard let stamp = Double(action.dropFirst(NotificationScheduler.pickPrefix.count)) else { return }
+            HubSync.pick(Date(timeIntervalSince1970: stamp), for: review, in: context)
         default: AppState.shared.laterInvites.remove(review.id); return
         }
         NotificationScheduler.reschedule(in: context)

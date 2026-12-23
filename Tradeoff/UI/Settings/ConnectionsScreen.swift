@@ -224,8 +224,8 @@ private struct ReviewRow: View {
                     }
                     Button("Done") { answer(.yes) }
                 case .invite:
-                    if review.clash == true {
-                        Button("See free times") { showsTimes = true }.sheet(isPresented: $showsTimes) { InviteSheet(review: review) }
+                    if review.clash == true || review.choices != nil {
+                        Button(review.choices != nil ? "Choose a time" : "See free times") { showsTimes = true }.sheet(isPresented: $showsTimes) { InviteSheet(review: review) }
                     } else {
                         Button("Accept") { answer(.yes) }
                     }

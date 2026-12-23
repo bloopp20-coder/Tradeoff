@@ -47,6 +47,18 @@ public enum SyncNotes {
             value("answer") == nil && pending.contains { $0.lowercased().hasPrefix("accept") }
         }
 
+        /// They agreed to more than one of the times you offered: you choose which.
+        public var choices: [(key: String, start: Minute)] {
+            (value("choices") ?? "").split(separator: ";").compactMap { item in
+                let parts = item.split(separator: " ")
+                let clock = parts.last?.split(separator: ":").compactMap { Int($0) } ?? []
+                return parts.count == 2 && clock.count == 2 ? (String(parts[0]), clock[0] * 60 + clock[1]) : nil
+            }
+        }
+
+        /// The device showing this question, and since when.
+        public var turn: DeviceTurn? { value("on").flatMap(DeviceTurn.init) }
+
         /// You said no, or offered other times: either way it's not on your timeline.
         public var isDeclined: Bool { value("answer") == "decline" || value("answer")?.hasPrefix("times") == true }
 
@@ -87,15 +99,21 @@ public enum SyncNotes {
         case accept, decline
         /// "I'm booked then, how about …": the times you approved. None asks them for another time.
         case times([(key: String, start: Minute)])
+        /// One of `choices`.
+        case pick(key: String, start: Minute)
 
         var line: String {
             switch self {
             case .accept: "answer: accept"
             case .decline: "answer: decline"
             case .times(let times):
-                "answer: times " + times.map { String(format: "%@ %02d:%02d", $0.key, $0.start / 60, $0.start % 60) }
-                    .joined(separator: "; ")
+                "answer: times " + times.map(Self.text).joined(separator: "; ")
+            case .pick(let key, let start): "answer: pick " + Self.text((key, start))
             }
+        }
+
+        private static func text(_ time: (key: String, start: Minute)) -> String {
+            String(format: "%@ %02d:%02d", time.key, time.start / 60, time.start % 60)
         }
     }
 
@@ -107,6 +125,14 @@ public enum SyncNotes {
                 ? answer.line : line
         }
         return notes[..<block.lowerBound] + lines.joined(separator: "\n")
+    }
+
+    /// Notes which device is showing the question. Nil when there's no open question to show.
+    public static func handing(_ notes: String?, to turn: DeviceTurn) -> String? {
+        guard let notes, parse(notes).isOpenInvite, let block = notes.range(of: marker, options: .backwards) else { return nil }
+        let lines = notes[block.lowerBound...].components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("on:") }
+        return notes[..<block.lowerBound] + (lines + ["on: \(turn.text)"]).joined(separator: "\n")
     }
 
     public static func compose(userNotes: String, id: UUID, level: ImportanceLevel, fixed: Bool,
