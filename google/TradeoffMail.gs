@@ -67,10 +67,7 @@ function everyMinute(e) {
     var props = PropertiesService.getScriptProperties();
     var all = props.getProperties();
     if (uid && all.tuning) tune(props, JSON.parse(all.tuning), uid);
-    var failure = null;
-    try { sendAnswers(props, all); } catch (error) { failure = error; }
-    readMail(props, all);
-    if (failure) throw failure;      // so Google's failure email tells you
+    check(props, all);
   } finally {
     lock.releaseLock();
   }
@@ -640,4 +637,72 @@ function durationIn(work) {
   });
   each(/\bfor (\d{1,3}) ?(?:minutes?|mins?)\b|(\d{1,3}) דקות/g, work, function (g) { set(Number(g[1]) || Number(g[2])); });
   return minutes;
+}
+
+// ---------------------------------------------------------------- Asked by the Mac app
+
+// The Mac app makes a random key and keeps it in its keychain. This is only its fingerprint (SHA-256), so it opens nothing.
+var MAC_KEY = '';
+
+/** Checks the mail now and says which invitations wait for you. Without the Mac's key it does and says nothing. */
+function doPost(e) {
+  var asked = {};
+  try { asked = JSON.parse(e.postData.contents) || {}; } catch (error) { return say({}); }
+  if (!MAC_KEY || typeof asked.key !== 'string' || fingerprint(asked.key) !== MAC_KEY) return say({});
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return say({});
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var all = props.getProperties();
+    if (asked.id) fromMac(asked, all);
+    check(props, all);
+    return say({ invites: waitingInvites(props.getProperties()) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function say(reply) {
+  return ContentService.createTextOutput(JSON.stringify(reply)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function fingerprint(key) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key));
+}
+
+/** Your answer on the Mac, or which device has the question. Only for an invitation that's still open. */
+function fromMac(asked, all) {
+  if (!all['invite:' + asked.id]) return;
+  var event = tradeoffCalendar().getEventById(asked.id);
+  if (!event || blockValue(event.getDescription(), 'answer') || blockValue(event.getDescription(), 'pending') !== 'accept') return;
+  var notes = event.getDescription();
+  if (/^(?:mac|iphone) \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(asked.on || '')) {
+    event.setDescription(notes.replace(/(?:\n|<br>)on: [^\n<]*/g, '') + '\non: ' + asked.on);
+  }
+  var time = '\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}';
+  if (new RegExp('^(?:accept|decline|pick ' + time + '|times (?:' + time + '(?:; ' + time + '){0,2})?)$').test(asked.answer || '')) {
+    // The last one: the email's own words come earlier.
+    event.setDescription(notes.replace(/pending: accept(?![\s\S]*pending: accept)/, function () { return 'answer: ' + asked.answer; }));
+    if (/^(?:decline|times)/.test(asked.answer)) event.setTitle('Declined: ' + event.getTitle());
+  }
+}
+
+function waitingInvites(all) {
+  var keys = Object.keys(all).filter(function (k) { return k.indexOf('invite:') === 0; });
+  if (!keys.length) return [];
+  var calendar = tradeoffCalendar();
+  return keys.map(function (key) { return calendar.getEventById(key.slice('invite:'.length)); })
+    .filter(function (event) { return event && !blockValue(event.getDescription(), 'answer') && event.getStartTime().getTime() > Date.now(); })
+    .map(function (event) {
+      return { id: event.getId(), title: event.getTitle(), start: event.getStartTime().getTime() / 1000,
+        end: event.getEndTime().getTime() / 1000, notes: plain(event.getDescription()) };
+    });
+}
+
+/** One look: sends your answers, then reads new mail. */
+function check(props, all) {
+  var failure = null;
+  try { sendAnswers(props, all); } catch (error) { failure = error; }
+  readMail(props, all);
+  if (failure) throw failure;      // so Google's failure email tells you
 }

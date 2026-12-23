@@ -50,7 +50,9 @@ function world(nowText = '2026-12-23T19:30:00') {
     GmailApp: { search: q => { const after = Number(q.match(/after:(\d+)/)[1]) * 1000;
       return w.threads.filter(t => t.messages.some(m => m.getDate() >= after)); },
       getMessageById: id => w.byId[id], getUserLabelByName: n => n, createLabel: n => n },
-    Utilities: { formatDate: (d, z, f) => f === 'HH:mm' ? local(d).slice(11, 16) : local(d).slice(0, 10),
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
+    Utilities: { DigestAlgorithm: { SHA_256: 1 }, computeDigest: (a, t) => require('crypto').createHash('sha256').update(t).digest(),
+      base64Encode: b => Buffer.from(b).toString('base64'), formatDate: (d, z, f) => f === 'HH:mm' ? local(d).slice(11, 16) : local(d).slice(0, 10),
       parseDate: t => new Date(t.replace(' ', 'T') + ':00+02:00') } };
   vm.createContext(context); vm.runInContext(source, context);
   w.s = context;
@@ -306,4 +308,50 @@ test('two checks a minute, as far apart as they come', () => {
   assert.equal(kept.length, 2);
   assert.ok(Math.min(kept[1] - kept[0], 60 + kept[0] - kept[1]) >= 28, kept.join());
   assert.ok(!('tuning' in w.props));
+});
+
+// ---- Asked by the Mac app
+
+const mac = () => {
+  const w = world(); evening(w);
+  w.s.MAC_KEY = w.s.fingerprint('the key');
+  w.post = body => JSON.parse(w.s.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+  return w;
+};
+
+test('the Mac gets a new invitation at once, and its answer is emailed at once', () => {
+  const w = mac(); w.mail('Can we meet tomorrow at 17:00?');
+  const { invites } = w.post({ key: 'the key' });
+  assert.equal(invites.length, 1);
+  assert.equal(invites[0].start, Date.parse('2026-12-24T17:00+02:00') / 1000);
+  assert.match(invites[0].notes, /^pending: accept$/m);
+  assert.equal(w.sent.length, 0);
+  w.post({ key: 'the key', id: invites[0].id, on: 'mac 2026-12-23T17:30:00Z' });
+  w.post({ key: 'the key', id: invites[0].id, on: 'iphone 2026-12-23T17:32:00Z' });
+  const e = w.events.find(e => e.id === invites[0].id);
+  assert.deepEqual(e.notes.match(/^on: .*$/mg), ['on: iphone 2026-12-23T17:32:00Z']);
+  assert.deepEqual(w.post({ key: 'the key', id: e.id, answer: 'accept' }).invites, []);
+  w.post({ key: 'the key', id: e.id, answer: 'decline' }); w.run(1);   // the first answer counts
+  assert.deepEqual(w.sent.map(m => m.text), ['Works for me, see you Thursday 24/12 at 17:00.']);
+});
+
+test('times and picks from the Mac', () => {
+  const w = mac(); w.mail('Want to get coffee tomorrow at 22:30?', { thread: 'x' });
+  w.post({ key: 'the key', id: w.post({ key: 'the key' }).invites[0].id, answer: 'times 2026-12-25 10:00; 2026-12-27 09:30' });
+  assert.equal(w.sent.length, 1);
+  w.now += 60000; w.mail('Either is fine', REPLY); w.now += 1000;
+  const [again] = w.post({ key: 'the key' }).invites;
+  w.post({ key: 'the key', id: again.id, answer: 'pick 2026-12-27 09:30' });
+  assert.equal(w.sent[1].text, 'Great, see you Sunday 27/12 at 9:30.');
+});
+
+test('without the key, or with anything odd, nothing happens and nothing is said', () => {
+  const w = mac(); w.mail('Can we meet tomorrow at 17:00?');
+  for (const body of [{}, null, { key: 'wrong' }, { key: ['the key'] }, { key: w.s.MAC_KEY }]) assert.deepEqual(w.post(body), {});
+  assert.deepEqual(JSON.parse(w.s.doPost({}).text), {});
+  assert.equal(w.events.length, 1);
+  const id = w.post({ key: 'the key' }).invites[0].id, before = w.events.find(e => e.id === id).notes;
+  w.post({ key: 'the key', id, answer: 'accept\nfrom: x' }); w.post({ key: 'the key', id: 'e1', answer: 'decline' });
+  assert.equal(w.events.find(e => e.id === id).notes, before); assert.equal(w.events.length, 2); assert.equal(w.sent.length, 0);
+  w.s.MAC_KEY = ''; assert.deepEqual(w.post({ key: '' }), {});
 });

@@ -13,7 +13,7 @@ struct TradeoffMacApp: App {
         MenuBarExtra("Tradeoff", systemImage: store.invites.isEmpty ? "calendar" : "calendar.badge.exclamationmark") {
             Text(store.status)
             if !store.invites.isEmpty { Button("Show invitations") { store.showAll() } }
-            Button("Check now") { store.check() }
+            Button("Check now") { store.check(); store.askScript() }
             Divider()
             Toggle("Open when I log in", isOn: Binding(
                 get: { SMAppService.mainApp.status == .enabled },

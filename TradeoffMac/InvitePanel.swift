@@ -78,6 +78,7 @@ struct InviteCard: View {
     let invite: Invite
     @State private var offer: ClashOffer?
     @State private var problem: String?
+    @State private var isSaving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -95,7 +96,7 @@ struct InviteCard: View {
             }
             if !invite.choices.isEmpty {
                 ForEach(invite.choices, id: \.self) { time in
-                    Button { settle { () throws(InviteStore.Failure) in try store.pick(time, for: invite) } } label: {
+                    Button { settle { () async throws(InviteStore.Failure) in try await store.pick(time, for: invite) } } label: {
                         Text(Self.text(time)).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -131,12 +132,14 @@ struct InviteCard: View {
             }
             if let problem { Text(problem).font(.footnote).foregroundStyle(.orange) }
         }
+        .disabled(isSaving)
         .padding(16)
         .background(.regularMaterial, in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.separator) }
         .shadow(radius: 8, y: 3)
         .onAppear { refresh() }
-        .onChange(of: invite) { refresh() }
+        .onChange(of: [invite.start, invite.end] + invite.choices) { refresh() }
+        .onChange(of: invite.isClash) { refresh() }   // not on every change: that would undo your switches
     }
 
     private static func text(_ date: Date) -> String {
@@ -155,17 +158,22 @@ struct InviteCard: View {
     }
 
     private func answer(_ answer: SyncNotes.InviteAnswer) {
-        settle { () throws(InviteStore.Failure) in try store.answer(invite, answer) }
+        settle { () async throws(InviteStore.Failure) in try await store.answer(invite, answer) }
     }
 
-    private func settle(_ save: () throws(InviteStore.Failure) -> Void) {
-        do throws(InviteStore.Failure) {
-            try save()
-        } catch .taken {
-            refresh()
-            problem = "One of those times was just taken, so nothing was sent. These are free now."
-        } catch {
-            problem = "Your answer couldn't be saved. Nothing was sent. Try again."
+    private func settle(_ save: @escaping () async throws(InviteStore.Failure) -> Void) {
+        isSaving = true
+        problem = nil
+        Task {
+            do throws(InviteStore.Failure) {
+                try await save()
+            } catch .taken {
+                refresh()
+                problem = "One of those times was just taken, so nothing was sent. These are free now."
+            } catch {
+                problem = "Your answer couldn't be saved. Nothing was sent. Try again."
+            }
+            isSaving = false
         }
     }
 }

@@ -27,8 +27,16 @@ used in the last 2 minutes, and writes `on: mac <time>` in the event, so the iPh
 the card goes away and the event says `on: iphone`, which ends the wait. iOS never tells an app that the iPhone is in use, only that
 Tradeoff itself is open; then it takes the question over.
 
-**What limits the speed on the Mac:** macOS fetches Google calendars about every 5 minutes, however often the app asks (measured
-23 Dec 2026). Being faster means the Mac app asking the script directly, which needs a web address for the script.
+**Speed on the Mac:** macOS fetches Google calendars about every 5 minutes, however often the app asks (measured 23 Dec 2026).
+So while you use the Mac, the app asks the script directly every 16 seconds (`ScriptLink`), and the script checks the mail at that
+moment. An answer takes about 2 seconds, so a new email shows within about 20. Answers go the same way and are emailed at once.
+If the script can't be reached, everything goes through the calendar as before.
+
+For this the script is published as a web app (Noam agreed, 23 Dec 2026): it runs as Noam and its address is open to anyone, but
+`doPost` does and says nothing without the key. The Mac made that random key and keeps it in its keychain; the script only has
+its SHA-256 (`MAC_KEY`). A new Mac makes a new key: its fingerprint is in the log (category "invites"). After changing the
+script, Deploy › Manage deployments › edit › New version, or the web address keeps running the old one. The timers always run the
+saved script.
 
 **What limits the speed on the iPhone:** with Tradeoff closed, iOS decides when it runs in the background and when it fetches Google
 calendars (15 minutes at best). Instant delivery to a closed app needs push notifications, which need the paid Apple Developer

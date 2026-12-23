@@ -102,13 +102,15 @@ public enum SyncNotes {
         /// One of `choices`.
         case pick(key: String, start: Minute)
 
-        var line: String {
+        var line: String { "answer: " + text }
+
+        public var text: String {
             switch self {
-            case .accept: "answer: accept"
-            case .decline: "answer: decline"
+            case .accept: "accept"
+            case .decline: "decline"
             case .times(let times):
-                "answer: times " + times.map(Self.text).joined(separator: "; ")
-            case .pick(let key, let start): "answer: pick " + Self.text((key, start))
+                "times " + times.map(Self.text).joined(separator: "; ")
+            case .pick(let key, let start): "pick " + Self.text((key, start))
             }
         }
 
