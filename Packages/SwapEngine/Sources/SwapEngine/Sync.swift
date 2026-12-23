@@ -47,7 +47,8 @@ public enum SyncNotes {
             value("answer") == nil && pending.contains { $0.lowercased().hasPrefix("accept") }
         }
 
-        public var isDeclined: Bool { value("answer") == "decline" }
+        /// You said no, or offered other times: either way it's not on your timeline.
+        public var isDeclined: Bool { value("answer") == "decline" || value("answer")?.hasPrefix("times") == true }
 
         /// A level from the Gmail task's hint. Never above Critical: only you set alarms.
         public var hintedLevel: ImportanceLevel? {
@@ -81,12 +82,29 @@ public enum SyncNotes {
         return parsed
     }
 
-    /// Your yes or no to an emailed event. The mail script in your Google account reads this line and sends the reply.
-    public static func answerInvite(_ notes: String?, accept: Bool) -> String {
+    /// What you said to an emailed event.
+    public enum InviteAnswer: Sendable {
+        case accept, decline
+        /// "I'm booked then, how about …": the times you approved. None asks them for another time.
+        case times([(key: String, start: Minute)])
+
+        var line: String {
+            switch self {
+            case .accept: "answer: accept"
+            case .decline: "answer: decline"
+            case .times(let times):
+                "answer: times " + times.map { String(format: "%@ %02d:%02d", $0.key, $0.start / 60, $0.start % 60) }
+                    .joined(separator: "; ")
+            }
+        }
+    }
+
+    /// Your answer to an emailed event. The mail script in your Google account reads this line and sends the reply.
+    public static func answerInvite(_ notes: String?, _ answer: InviteAnswer) -> String {
         guard let notes, let block = notes.range(of: marker, options: .backwards) else { return notes ?? "" }
         let lines = notes[block.lowerBound...].components(separatedBy: "\n").map { line in
             line.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("pending: accept")
-                ? "answer: \(accept ? "accept" : "decline")" : line
+                ? answer.line : line
         }
         return notes[..<block.lowerBound] + lines.joined(separator: "\n")
     }

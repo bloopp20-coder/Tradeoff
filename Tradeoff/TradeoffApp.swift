@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler:
                                                 @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler(notification.request.content.categoryIdentifier == "CHECK_IN" ? [] : [.banner, .sound])
+        completionHandler(notification.request.content.categoryIdentifier == "CHECK_IN" ? [] : [.banner, .list, .sound])
     }
 
     /// Uses the completion-handler form on purpose: with the `async` form, iOS finishes the callback on a
@@ -93,6 +93,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         switch action {
         case NotificationScheduler.acceptAction: HubSync.resolve(review, .yes, in: context)
         case NotificationScheduler.declineAction: HubSync.resolve(review, .no, in: context)
+        case ClashNotice.sendAction:
+            guard let offer = ClashNotice.take(for: eventKey) else { return }
+            if !HubSync.offer(offer.kept, for: review, in: context) {
+                // One was taken since the notification arrived: nothing was sent, so ask again with fresh times.
+                NotificationScheduler.invite(review, offer: HubSync.clashOffer(for: review, in: context))
+            }
         default: AppState.shared.laterInvites.remove(review.id); return
         }
         NotificationScheduler.reschedule(in: context)

@@ -11,7 +11,7 @@ import UIKit
 /// routines included (which aren't synced to Google). The task offers only those times.
 @MainActor
 enum ReplyService {
-    static let preferencesTitle = "Tradeoff · Preferences"
+    static let preferencesTitle = PublishedWeek.title
     private static let warnedKey = "reply.warned"
     private static var lastPublished: String?
 
@@ -61,7 +61,7 @@ enum ReplyService {
         return String(data: data, encoding: .utf8) ?? "{}"
     }
 
-    /// When you're busy over the next 7 days, without saying with what, so the mail script knows about routines and
+    /// When you're busy over the next 7 days, without saying with what, so the Mac app knows about routines and
     /// other calendars that aren't in the Tradeoff calendar.
     private static func busyWeek(in context: ModelContext, now: Date) -> [String: String] {
         let todayKey = DayKey.key(for: now)

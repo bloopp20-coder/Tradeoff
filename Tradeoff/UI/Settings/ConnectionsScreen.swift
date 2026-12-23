@@ -166,6 +166,7 @@ private struct ReviewRow: View {
     var taken: [String] = []
     let answer: (HubSync.Answer) -> Void
     let setTime: (Date) -> Void
+    @State private var showsTimes = false
     @State private var time = AppClock.calendar.nextDate(after: .now, matching: DateComponents(minute: 0),
                                                           matchingPolicy: .nextTime) ?? .now
 
@@ -223,7 +224,11 @@ private struct ReviewRow: View {
                     }
                     Button("Done") { answer(.yes) }
                 case .invite:
-                    Button("Accept") { answer(.yes) }
+                    if review.clash == true {
+                        Button("See free times") { showsTimes = true }.sheet(isPresented: $showsTimes) { InviteSheet(review: review) }
+                    } else {
+                        Button("Accept") { answer(.yes) }
+                    }
                     Button("Decline", role: .destructive) { answer(.no) }
                 case .conflictAsk:
                     Button("Keep it") { answer(.yes) }

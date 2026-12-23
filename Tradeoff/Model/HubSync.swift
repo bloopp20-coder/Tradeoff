@@ -48,6 +48,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
     var start: Date?
     var end: Date?
     var declineText: String?
+    /// For an invite: you already have something then, so you're shown free times to offer.
+    var clash: Bool?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -61,7 +63,7 @@ struct SyncReview: Codable, Hashable, Identifiable {
         case .pendingCancel: "An email suggests \(title) is cancelled. Delete it?"
         case .replyWaiting: "A reply about \(title) is waiting in Gmail. Nothing is sent until you send it."
         case .conflictAsk: "\(title) clashes with something else. Keep it?"
-        case .invite: "\(title)\(start.map { ", \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). Accept?"
+        case .invite: "\(title)\(start.map { ", \($0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))" } ?? ""). \(clash == true ? "You're already booked then." : "Accept?")"
         }
     }
 }
@@ -131,10 +133,10 @@ enum HubSync {
         }
     }
 
-    private static func ask(_ review: SyncReview) {
+    private static func ask(_ review: SyncReview, in context: ModelContext = AppDelegate.container.mainContext) {
         guard !reviews.contains(review) else { return }
         reviews.append(review)
-        if review.kind == .invite { NotificationScheduler.invite(review); return }
+        if review.kind == .invite { NotificationScheduler.invite(review, offer: review.clash == true ? clashOffer(for: review, in: context) : nil); return }
         NotificationScheduler.confirm("\(review.question) Answer in Settings › Connections.")
     }
 
@@ -216,14 +218,14 @@ enum HubSync {
         let notDuplicates = Set(UserDefaults.standard.stringArray(forKey: notDuplicatesKey) ?? [])
         let unlinkedTasks = allTasks.filter { eligible($0, windowStart: windowStart, windowEnd: windowEnd)
             && !linkedTasks.contains($0.id) }
-        var invites: [SyncReview] = []
+        var openInvites: [(event: EKEvent, parsed: SyncNotes.Parsed, key: String)] = []
         for (eventKey, event) in eventsByKey where !linkedEvents.contains(eventKey) {
             let parsed = SyncNotes.parse(event.notes)
             if parsed.isOpenInvite {
-                if let start = event.startDate, start > now { invites.append(invite(event, parsed, eventKey: eventKey)) }
+                if let start = event.startDate, start > now { openInvites.append((event, parsed, eventKey)) }
                 continue
             }
-            if parsed.isDeclined { continue }   // the mail script removes it once your no is sent
+            if parsed.isDeclined { continue }   // the mail script removes it once your reply is sent
             if let id = parsed.id, let task = tasksByID[id] {
                 // Same task, link was lost: link it, and let the calendar's version count as changed.
                 let link = SyncLink(taskID: task.id, eventKey: eventKey)
@@ -255,9 +257,14 @@ enum HubSync {
             }
         }
 
+        // After the imports above, so an event that just arrived counts as a clash.
+        let invites = openInvites.map { invite($0.event, $0.parsed, eventKey: $0.key, in: context) }
         // Gone, passed, or changed by the sender: the old question goes, the new one is asked.
+        for review in reviews where review.kind == .invite && !invites.contains(review) {
+            NotificationScheduler.clearInvite(review)   // or answered on the Mac
+        }
         reviews.removeAll { $0.kind == .invite && !invites.contains($0) }
-        for review in invites.sorted(by: { ($0.start ?? now) < ($1.start ?? now) }) { ask(review) }
+        for review in invites.sorted(by: { ($0.start ?? now) < ($1.start ?? now) }) { ask(review, in: context) }
 
         // 3. Tradeoff tasks not in the calendar yet.
         for task in unlinkedTasks where !linkedTasks.contains(task.id) && !isPending(taskID: task.id) {
@@ -394,11 +401,7 @@ enum HubSync {
             UserDefaults.standard.set(done, forKey: doneDraftsKey)
         case (.invite, _):
             // Your answer travels in the event: iOS syncs it to Google, and the mail script there sends the reply.
-            if let event {
-                event.notes = SyncNotes.answerInvite(event.notes, accept: answer == .yes)
-                if answer == .no { event.title = "Declined: \(event.title ?? "")" }
-                try? store.save(event, span: .thisEvent, commit: false)
-            }
+            if let event { answerInvite(event, answer == .yes ? .accept : .decline) }
             NotificationScheduler.clearInvite(review)
         case (.conflictAsk, .yes):
             if let event { clearPending(review.detail ?? "", on: event); try? store.save(event, span: .thisEvent, commit: false) }
@@ -435,10 +438,35 @@ enum HubSync {
 
     static var invites: [SyncReview] { reviews.filter { $0.kind == .invite } }
 
-    private static func invite(_ event: EKEvent, _ parsed: SyncNotes.Parsed, eventKey: String) -> SyncReview {
-        SyncReview(kind: .invite, eventKey: eventKey, title: event.title ?? "An event", detail: parsed.userNotes,
+    private static func answerInvite(_ event: EKEvent, _ answer: SyncNotes.InviteAnswer) {
+        guard SyncNotes.parse(event.notes).isOpenInvite else { return }   // already answered on the Mac: the first answer counts
+        event.notes = SyncNotes.answerInvite(event.notes, answer)
+        if case .accept = answer {} else { event.title = "Declined: \(event.title ?? "")" }
+        try? store.save(event, span: .thisEvent, commit: false)
+    }
+
+    /// "I'm booked then, how about …": sends only the times you approved. They're checked once more first:
+    /// false means one was just taken, and nothing was sent.
+    static func offer(_ times: [(key: String, start: Minute)], for review: SyncReview, in context: ModelContext) -> Bool {
+        let now = clashOffer(for: review, in: context)
+        guard times.allSatisfy({ ReplyTimes.isFree($0, length: now.length, in: now.windows) }) else { return false }
+        reviews.removeAll { $0 == review }
+        if let key = review.eventKey, let calendar = linkedCalendar, let event = lookUp(key, in: calendar) {
+            answerInvite(event, .times(times))
+            try? store.commit()
+        }
+        NotificationScheduler.clearInvite(review)
+        sync(in: context)
+        return true
+    }
+
+    private static func invite(_ event: EKEvent, _ parsed: SyncNotes.Parsed, eventKey: String,
+                               in context: ModelContext) -> SyncReview {
+        var review = SyncReview(kind: .invite, eventKey: eventKey, title: event.title ?? "An event", detail: parsed.userNotes,
                    replyTo: parsed.value("from"), replyText: parsed.value("accept-text"),
                    start: event.startDate, end: event.endDate, declineText: parsed.value("decline-text"))
+        review.clash = !clashes(with: review, in: context).isEmpty
+        return review
     }
 
     /// What you already have at that time.
@@ -450,6 +478,13 @@ enum HubSync {
             guard !ReplyService.busy([task]).isEmpty, let from = task.startDate, let to = task.endDate else { return false }
             return from < end && start < to
         }.map(\.title)).sorted()
+    }
+
+    /// Free times to offer instead of a clashing invite, worked out from your day as it is now.
+    static func clashOffer(for review: SyncReview, in context: ModelContext) -> ClashOffer {
+        let length = review.start.flatMap { start in review.end.map { max(5, Int($0.timeIntervalSince(start) / 60)) } } ?? 60
+        return ClashOffer(windows: ReplyService.freeWindows(in: context, meetingLength: length), length: length,
+                          acceptText: review.replyText, zoneID: AppClock.zoneID)
     }
 
     /// Asks iOS to fetch from Google now. It decides whether it's time; new events then arrive by themselves.

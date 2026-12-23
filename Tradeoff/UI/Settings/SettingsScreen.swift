@@ -232,7 +232,7 @@ struct SettingsScreen: View {
                 }
 
                 Section {
-                    Label("Everything stays on this iPhone, unless you link a calendar in Connections or send a reply yourself. If you turned on email invites, a script in your own Google account sends your answers and replies to clashes. Drive times and place searches ask Apple Maps.", systemImage: "lock.shield.fill")
+                    Label("Everything stays on this iPhone, unless you link a calendar in Connections or send a reply yourself. If you turned on email invites, a script in your own Google account sends the answers you give. Drive times and place searches ask Apple Maps.", systemImage: "lock.shield.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

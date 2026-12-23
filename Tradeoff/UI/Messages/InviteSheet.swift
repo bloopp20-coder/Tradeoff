@@ -1,11 +1,17 @@
 import SwiftData
 import SwiftUI
+import SwapEngine
 
-/// "Coffee with Dana, Thu 17:00. Accept?" for a time someone emailed you.
+/// "Coffee with Dana, Thu 17:00. Accept?" for a time someone emailed you. If you're already booked then, it shows
+/// free times to offer instead, and the reply is only written from the ones you leave on.
 struct InviteSheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     let review: SyncReview
+    @State private var offer: ClashOffer?
+    @State private var changed = false
+
+    private var isClash: Bool { review.clash == true }
 
     var body: some View {
         NavigationStack {
@@ -14,8 +20,9 @@ struct InviteSheet: View {
                     Text(review.question).font(.headline)
                     InviteDetails(review: review)
                 }
+                if isClash { timesSection }
                 Section {
-                    Button("Accept", systemImage: "checkmark") { answer(.yes) }
+                    Button(isClash ? "Accept anyway" : "Accept", systemImage: "checkmark") { answer(.yes) }
                     Button("Decline", systemImage: "xmark", role: .destructive) { answer(.no) }
                 }
             }
@@ -23,8 +30,37 @@ struct InviteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
         }
+        .onAppear { if isClash && offer == nil { offer = HubSync.clashOffer(for: review, in: context) } }
         // Swiped away or "Later": it waits in Settings › Connections, and is asked again next time the app starts.
         .onDisappear { AppState.shared.laterInvites.insert(review.id) }
+    }
+
+    @ViewBuilder private var timesSection: some View {
+        if let current = offer, let times = Binding($offer) {
+            Section {
+                ClashTimes(offer: times)
+                Button(current.buttonTitle, systemImage: current.isReady ? "paperplane" : "arrow.triangle.2.circlepath") { send() }
+            } header: {
+                Text("Do these times work for you?")
+            } footer: {
+                Text(changed ? "One of those times was just taken, so nothing was sent. These are free now."
+                     : "Free in your Tradeoff day. Turn off any that don't work for you.")
+            }
+        }
+    }
+
+    private func send() {
+        guard var next = offer else { return }
+        let ready = next.press()
+        withAnimation { offer = next }
+        guard ready else { return }
+        guard HubSync.offer(next.kept, for: review, in: context) else {
+            offer = HubSync.clashOffer(for: review, in: context)
+            changed = true
+            return
+        }
+        NotificationScheduler.reschedule(in: context)
+        dismiss()
     }
 
     private func answer(_ answer: HubSync.Answer) {

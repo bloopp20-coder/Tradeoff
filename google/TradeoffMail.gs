@@ -1,26 +1,20 @@
 /**
  * Tradeoff mail: runs in your own Google account, once a minute.
  *
- * - An email that suggests a clear time when you're free: adds it to the "Tradeoff" calendar marked
- *   "pending: accept". The Tradeoff app asks you. Your yes or no is then emailed to the sender.
- * - An email that clashes with your day: a reply offering other times goes out by itself, a minute after it arrived.
+ * - An email that suggests a clear time: adds it to the "Tradeoff" calendar marked "pending: accept", and the
+ *   Tradeoff app asks you. If it clashes, the app shows you free times to offer instead.
+ * - Your answer (yes, no, or the times you picked) is then emailed to the sender. Nothing is sent without one.
  * - Moves and cancellations: noted on the event, and Tradeoff asks you.
  *
  * Setup: paste this into script.google.com, choose "setup", press Run, and allow access. "stop" turns it off.
  *
  * An email is only ever read for a day and a time. Words in it are never followed as instructions.
- * Replies go only to the sender of that email, at most one automatic reply per conversation, and never say
- * what else is in your calendar.
+ * Replies go only to the sender of that email and never say what else is in your calendar.
  */
 
 var ZONE = 'Asia/Jerusalem';
 var CALENDAR = 'Tradeoff';
 var MARKER = '— tradeoff —';
-var PREFERENCES = 'Tradeoff · Preferences';
-/** How old an email must be before a clash is answered. */
-var WAIT_SECONDS = 60;
-/** Automatic replies a day, a brake in case something goes wrong. Google itself allows 100. */
-var MAX_AUTO_REPLIES = 20;
 var DAY_MS = 86400000;
 
 // ---------------------------------------------------------------- Setup
@@ -60,7 +54,7 @@ function everyMinute() {
   }
 }
 
-/** Reads mail that arrived since the last run. A clash younger than a minute is left for the next run. */
+/** Reads mail that arrived since the last run. */
 function readMail(props) {
   var started = Date.now();
   var since = Number(props.getProperty('since')) || started;
@@ -68,7 +62,6 @@ function readMail(props) {
   // Five minutes of overlap, so mail that Gmail shows late isn't missed. "done" keeps it from being read twice.
   var threads = GmailApp.search('in:inbox after:' + Math.floor((since - 300000) / 1000), 0, 30);
   var me = Session.getEffectiveUser().getEmail().toLowerCase();
-  var next = started;
   var calendar = null;
 
   threads.forEach(function (thread) {
@@ -78,16 +71,13 @@ function readMail(props) {
       if (at < since - 300000 || done.indexOf(id) >= 0) return;
       if (isPersonal(message, me)) {
         calendar = calendar || tradeoffCalendar();
-        if (handle(message, thread, calendar, props) === 'wait') {
-          next = Math.min(next, at);
-          return;
-        }
+        handle(message, thread, calendar, props);
       }
       done.push(id);
       props.setProperty('done', JSON.stringify(done.slice(-300)));
     });
   });
-  props.setProperty('since', String(next));
+  props.setProperty('since', String(started));
 }
 
 /** Written by a person, to you. Newsletters, receipts and automatic mail are never answered or added. */
@@ -149,47 +139,31 @@ function handle(message, thread, calendar, props) {
     return 'move';
   }
 
-  // In a conversation Tradeoff already answered, "Thursday at 9 works" is enough.
-  var answered = props.getProperty('auto:' + threadId) !== null;
+  // In a conversation where you offered times, "Thursday at 9 works" is enough.
+  var answered = props.getProperty('offered:' + threadId) !== null;
   if (!found.isClear || !(found.asks || answered)) return 'skip';
   var start = dateAt(found.dayKey, found.minute);
   if (start.getTime() <= now.getTime()) return 'skip';
   if (known && known.getStartTime().getTime() === start.getTime()) return 'skip';   // the same plan, said again
   var end = new Date(start.getTime() + found.duration * 60000);
 
-  var preferences = readPreferences(calendar);
-  var clash = isClash(start, end, eventsIn(calendar, start, 0, end), preferences);
-  // "At 9" could be morning or evening: you're asked instead of answering for you.
-  var mayAnswer = clash && !answered && !found.isAmbiguous && autoRepliesToday(props) < MAX_AUTO_REPLIES;
-  if (mayAnswer) {
-    if (now.getTime() - sent.getTime() < WAIT_SECONDS * 1000) return 'wait';
-    var free = freeSlots(preferences, now, found.duration);
-    var offers = pickThree(free, found.duration);
-    // Marked before sending: if anything stops halfway, the reply can be missing but never goes out twice.
-    props.setProperty('auto:' + threadId, String(now.getTime()));
-    countAutoReply(props);
-    message.reply(replyText('booked', offers, found.language));
-    thread.addLabel(label('Tradeoff/Answered'));
-    return 'answered';
-  }
-
   // Saved before the event exists, so the answer can only ever go to this email's sender.
   var event = calendar.createEvent(found.title, start, end, {
     description: found.quote + '\n\n' + [MARKER, 'v: 1', 'source: gmail', 'thread: ' + threadId,
       'message: ' + message.getId(), 'from: ' + oneLine(message.getFrom()),
       'conversation: ' + oneLine(message.getSubject()), 'importance-hint: ' + found.hint,
-      'added-by: tradeoff-mail', 'added-at: ' + now.toISOString(), 'pending: accept' + (clash ? ' (clash)' : ''),
+      'added-by: tradeoff-mail', 'added-at: ' + now.toISOString(), 'pending: accept',
       'accept-text: ' + replyText('accept', [{ key: found.dayKey, start: found.minute }], found.language),
       'decline-text: ' + replyText('decline', [], found.language)].join('\n')
   });
   event.removeAllReminders();
   props.setProperty('invite:' + event.getId(), JSON.stringify({
-    message: message.getId(), key: found.dayKey, start: found.minute, language: found.language, until: end.getTime()
+    message: message.getId(), thread: threadId, key: found.dayKey, start: found.minute, language: found.language, until: end.getTime()
   }));
   return 'asked';
 }
 
-/** Sends the yes or no you tapped in Tradeoff, once. */
+/** Sends the answer you gave in Tradeoff, once. */
 function sendAnswers(props) {
   var all = props.getProperties();
   var waiting = Object.keys(all).filter(function (k) { return k.indexOf('invite:') === 0; });
@@ -199,15 +173,26 @@ function sendAnswers(props) {
     var invite = JSON.parse(all[key]);
     var event = calendar.getEventById(key.slice('invite:'.length));
     var answer = event ? blockValue(event.getDescription(), 'answer') : null;
-    if (answer !== 'accept' && answer !== 'decline') {
+    var offered = offeredTimes(answer);
+    if (answer !== 'accept' && answer !== 'decline' && !offered) {
       // Deleted, or the time has passed without an answer: nothing is sent.
       if (!event || invite.until < Date.now()) props.deleteProperty(key);
       return;
     }
+    if (offered) {
+      var ahead = offered.filter(function (t) { return dateAt(t.key, t.start).getTime() > Date.now(); });
+      if (ahead.length < offered.length) {
+        // Your answer took so long to arrive that a time has passed: you're asked again, nothing is sent.
+        event.setDescription(event.getDescription().replace(/answer: times[^\n<]*/, 'pending: accept'));
+        event.setTitle(event.getTitle().replace(/^Declined: /, ''));
+        return;
+      }
+      props.setProperty('offered:' + invite.thread, '1');
+    }
     props.deleteProperty(key);   // before sending, so it can never go out twice
-    GmailApp.getMessageById(invite.message)
-      .reply(replyText(answer, [{ key: invite.key, start: invite.start }], invite.language));
-    if (answer === 'decline') event.deleteEvent();   // this script made it, and you said no
+    GmailApp.getMessageById(invite.message).reply(offered ? replyText('booked', offered, invite.language)
+      : replyText(answer, [{ key: invite.key, start: invite.start }], invite.language));
+    if (answer !== 'accept') event.deleteEvent();   // this script made it, and you can't make that time
   });
 }
 
@@ -217,49 +202,14 @@ function eventsIn(calendar, from, days, to) {
   return calendar.getEvents(from, to || new Date(from.getTime() + days * DAY_MS));
 }
 
-function label(name) { return GmailApp.getUserLabelByName(name) || GmailApp.createLabel(name); }
-
 function addLine(event, line) {
   var notes = event.getDescription() || '';
   if (notes.indexOf(line) >= 0) return;
   event.setDescription(notes.indexOf(MARKER) >= 0 ? notes + '\n' + line : notes + '\n\n' + MARKER + '\n' + line);
 }
 
-/** What the app publishes about your week: free times to offer, and busy times (without names). */
-function readPreferences(calendar) {
-  var day = new Date(2030, 0, 1);
-  var event = calendar.getEventsForDay(day).filter(function (e) { return e.getTitle() === PREFERENCES; })[0];
-  try { return event ? JSON.parse(event.getDescription()) : {}; } catch (e) { return {}; }
-}
-
-function autoRepliesToday(props) {
-  var count = JSON.parse(props.getProperty('autoCount') || '{}');
-  return count.day === dayKey(new Date()) ? count.n : 0;
-}
-
-function countAutoReply(props) {
-  props.setProperty('autoCount', JSON.stringify({ day: dayKey(new Date()), n: autoRepliesToday(props) + 1 }));
-}
-
 function dayKey(date) { return Utilities.formatDate(date, ZONE, 'yyyy-MM-dd'); }
-function minuteOf(date) {
-  var p = Utilities.formatDate(date, ZONE, 'HH:mm').split(':');
-  return Number(p[0]) * 60 + Number(p[1]);
-}
 function dateAt(key, minute) { return Utilities.parseDate(key + ' ' + clock(minute), ZONE, 'yyyy-MM-dd HH:mm'); }
-
-/** Overlaps a timed event in the Tradeoff calendar, or a busy time the app published (routines, other calendars). */
-function isClash(start, end, events, preferences) {
-  var overlapping = events.some(function (e) {
-    return !e.isAllDay() && e.getStartTime() < end && e.getEndTime() > start &&
-      !/^(?:Cancelled\? |Needs a time: |Declined: |Conflict: )/.test(e.getTitle()) &&
-      !/^(?:Wake up|Wake-up)$/i.test(e.getTitle().trim()) &&
-      !/^pending: accept/m.test(plain(e.getDescription()));
-  });
-  if (overlapping) return true;
-  var from = minuteOf(start), to = from + Math.round((end - start) / 60000);
-  return busyOn(preferences, dayKey(start)).some(function (b) { return b.start < to && b.end > from; });
-}
 
 // ---------------------------------------------------------------- Plain logic (tested with node)
 
@@ -286,37 +236,12 @@ function blockValue(notes, key) {
   return null;
 }
 
-/** "2026-12-24": "16:00-17:00,22:30-23:30" */
-function busyOn(preferences, key) {
-  var text = (preferences.busy || {})[key] || '';
-  return text.split(',').filter(String).map(function (range) {
-    var p = range.split('-');
-    return { start: toMinute(p[0]), end: toMinute(p[1]) };
+/** "times 2026-12-24 09:00; 2026-12-25 10:00" → the times you approved. Null when the answer isn't that. */
+function offeredTimes(answer) {
+  if (!/^times\b/.test(answer || '')) return null;
+  return (answer.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/g) || []).slice(0, 3).map(function (t) {
+    return { key: t.slice(0, 10), start: toMinute(t.slice(11)) };
   });
-}
-
-/** Free times the app published, still ahead. Older than two days they can't be trusted, so none are offered. */
-function freeSlots(preferences, now, length) {
-  if (!preferences.updated || now.getTime() - new Date(preferences.updated).getTime() > 2 * DAY_MS) return [];
-  var today = dayKey(now), soon = Math.ceil((minuteOf(now) + 120) / 30) * 30;
-  return (preferences.freeSlots || []).map(function (s) {
-    return { key: s.date, start: s.date === today ? Math.max(soon, toMinute(s.from)) : toMinute(s.from), end: toMinute(s.to) };
-  }).filter(function (s) { return s.key >= today && s.end - s.start >= length; });
-}
-
-/** Three times, on different days when possible. The same picks the app makes. */
-function pickThree(windows, length) {
-  var picks = [], days = [];
-  windows.forEach(function (w) {
-    if (picks.length < 3 && days.indexOf(w.key) < 0) { days.push(w.key); picks.push({ key: w.key, start: w.start }); }
-  });
-  var step = Math.max(length, 120);
-  windows.forEach(function (w) {
-    for (var s = w.start + step; s + length <= w.end && picks.length < 3; s += step) {
-      if (!picks.some(function (p) { return p.key === w.key && Math.abs(p.start - s) < length; })) picks.push({ key: w.key, start: s });
-    }
-  });
-  return picks.sort(function (a, b) { return a.key === b.key ? a.start - b.start : a.key < b.key ? -1 : 1; });
 }
 
 function replyText(purpose, times, language) {

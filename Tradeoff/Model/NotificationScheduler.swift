@@ -26,7 +26,7 @@ enum NotificationScheduler {
     static let stillDrivingAction = "STILL_DRIVING"
     static let inviteCategory = "INVITE"
     static let acceptAction = "ACCEPT_INVITE"
-    static let declineAction = "DECLINE_INVITE"
+    static let declineAction = ClashNotice.declineAction
     nonisolated static let eventKeyInfo = "eventKey"
     static let autoMoveKey = "autoMoveMissed"
     /// Minutes after the grace period at which the nudges repeat if the task still hasn't started.
@@ -66,19 +66,29 @@ enum NotificationScheduler {
                                            icon: UNNotificationActionIcon(systemImageName: "xmark"))
         let invite = UNNotificationCategory(identifier: inviteCategory, actions: [accept, decline],
                                             intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, reminder, review, leave, arrived, invite])
+        // Opened, a clash shows a switch for each free time (TradeoffNotify), and Send sends the ones you saw.
+        let send = UNNotificationAction(identifier: ClashNotice.sendAction, title: "Send", options: [.authenticationRequired],
+                                        icon: UNNotificationActionIcon(systemImageName: "paperplane"))
+        let clash = UNNotificationCategory(identifier: ClashNotice.category, actions: [send, decline],
+                                           intentIdentifiers: [], options: [])
+        center.setNotificationCategories([checkIn, reminder, review, leave, arrived, invite, clash])
     }
 
     /// Someone emailed a time: asks at once, with Accept and Decline on the notification.
-    static func invite(_ review: SyncReview) {
+    static func invite(_ review: SyncReview, offer: ClashOffer?) {
         guard let key = review.eventKey else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Accept \(review.title)?"
+        let clash = offer != nil
+        let address = review.replyTo ?? "an email"
+        let name = address.prefix { $0 != "<" }.trimmingCharacters(in: .whitespaces)
+        let sender = name.isEmpty ? address : name
+        content.title = clash ? "\(review.title) clashes" : "Accept \(review.title)?"
         let when = review.start?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? ""
-        content.body = "\(when), from \(review.replyTo ?? "an email"). Your answer is emailed back."
+        content.body = "\(when), from \(sender). \(clash ? "Hold to pick free times to offer instead." : "Your answer is emailed back.")"
         content.sound = .default
-        content.categoryIdentifier = inviteCategory
+        content.categoryIdentifier = clash ? ClashNotice.category : inviteCategory
         content.userInfo = [eventKeyInfo: key]
+        if let offer { content.userInfo[ClashNotice.offerInfo] = try? JSONEncoder().encode(offer) }
         center.add(UNNotificationRequest(identifier: "invite-\(key)", content: content,
                                          trigger: nil))   // at once: `reschedule` clears everything still pending
     }

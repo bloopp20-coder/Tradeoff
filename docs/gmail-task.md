@@ -6,15 +6,22 @@ It runs once a minute in Noam's own Google account (Google Apps Script), because
 | Email | What happens |
 | --- | --- |
 | Clear day and time, you're free | Event in the Tradeoff calendar with `pending: accept`. The app asks; `answer: accept` or `answer: decline` goes back through the calendar, and the script emails the sender. |
-| Clashes with your day | A reply offering up to 3 free times goes out by itself, 1 to 2 minutes after the email arrived. The conversation gets the Gmail label Tradeoff/Answered. |
-| Clash with an unclear hour ("at 9"), or a second clash in one conversation | The app asks, and shows what it overlaps. |
+| Clashes with your day | The same question, but the app shows up to 3 times that are free in Tradeoff right now. You turn off any you don't want and tap Send; they are checked once more, and `answer: times …` goes back through the calendar. Only then is the reply written and emailed. |
 | Move or cancellation | The app asks. If you hadn't answered the invite yet, the question is updated or removed. |
 | No clear day and time, newsletters, automatic mail | Nothing. |
 
-Limits: at most one automatic reply per conversation and 20 a day. A reply is marked before it's sent, so it can fail
-but never go out twice. Emails are read by rules (English and Hebrew), not by AI. Google allows a personal account 90
+Nothing is sent without an answer in the app (Noam, 23 Dec 2026; an earlier version answered clashes by itself).
+An answer is marked before it's sent, so it can fail but never go out twice. If an approved time has passed before the
+answer reaches Google, nothing is sent and you're asked again. Emails are read by rules (English and Hebrew), not by AI. Google allows a personal account 90
 minutes of script time a day, about 3.7 seconds a run. iOS decides when it fetches Google calendars, so the question can
 reach the iPhone later than the email; opening Tradeoff asks iOS to fetch.
+
+The same question on three screens, and the first answer settles it on all of them (an event that has an answer can't get another):
+- **iPhone app**: the invite sheet.
+- **iPhone notification** (`TradeoffNotify`): hold it for the switches and Send. Turning a time off changes Send into "Show other times", which swaps it and asks again.
+- **Mac** (`TradeoffMac`, a menu bar app): a card in the top right corner. It reads the Tradeoff calendar that macOS syncs with the
+  Google account in System Settings › Internet Accounts, and knows when you're busy from the "Tradeoff · Preferences" event the
+  iPhone writes (times only, never what). If that's over 2 days old it asks you to open Tradeoff on the iPhone instead of offering times.
 
 Setup: script.google.com › New project, paste `TradeoffMail.gs`, choose `setup`, Run, allow access. `stop` turns it off.
 Tests: `node --test google/TradeoffMail.test.js`. The two must never run together: pause the Claude task first.

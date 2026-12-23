@@ -22,7 +22,7 @@ public enum ReplyTimes {
     }
 
     /// A free stretch on one day where a meeting can start and end.
-    public struct Window: Sendable, Hashable {
+    public struct Window: Sendable, Hashable, Codable {
         public var key: String
         public var start: Minute
         public var end: Minute
@@ -102,6 +102,11 @@ public enum ReplyTimes {
         offered.filter { offer in
             (busy[offer.key] ?? []).contains { $0.start < offer.start + length && offer.start < $0.end }
         }
+    }
+
+    /// Whether a time still fits inside one free window.
+    public static func isFree(_ time: (key: String, start: Minute), length: Minute, in windows: [Window]) -> Bool {
+        windows.contains { $0.key == time.key && $0.start <= time.start && time.start + length <= $0.end }
     }
 
     /// Busy times as "16:00-17:00,22:30-23:30", with touching ones joined. Times only, never what they are.

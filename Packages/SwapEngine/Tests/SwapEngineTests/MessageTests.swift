@@ -268,29 +268,98 @@ struct InviteTests {
         v: 1
         source: gmail
         from: Dana Levi <dana@example.com>
-        pending: accept (clash)
+        pending: accept
         accept-text: Works for me, see you Thursday 24/12 at 17:00.
         """
 
     @Test func yesAndNoReplaceTheQuestion() {
         #expect(SyncNotes.parse(notes).isOpenInvite)
-        let yes = SyncNotes.parse(SyncNotes.answerInvite(notes, accept: true))
+        let yes = SyncNotes.parse(SyncNotes.answerInvite(notes, .accept))
         #expect(!yes.isOpenInvite && !yes.isDeclined && yes.value("answer") == "accept")
         // The email's own words are left alone, and the rest of the block stays.
         #expect(yes.userNotes.hasSuffix("pending: accept") && yes.value("from") == "Dana Levi <dana@example.com>")
         #expect(yes.value("accept-text") == "Works for me, see you Thursday 24/12 at 17:00.")
-        #expect(SyncNotes.parse(SyncNotes.answerInvite(notes, accept: false)).isDeclined)
+        #expect(SyncNotes.parse(SyncNotes.answerInvite(notes, .decline)).isDeclined)
     }
 
     @Test func otherEventsAreNotInvites() {
         #expect(!SyncNotes.parse("pending: accept").isOpenInvite)
         #expect(!SyncNotes.parse("— tradeoff —\npending: needs time").isOpenInvite)
-        #expect(SyncNotes.answerInvite("Just notes", accept: true) == "Just notes")
+        #expect(SyncNotes.answerInvite("Just notes", .accept) == "Just notes")
     }
 
+    @Test func offeringTimesReplacesTheQuestion() {
+        let offered = SyncNotes.parse(SyncNotes.answerInvite(notes, .times([("2026-12-24", 540), ("2026-12-25", 1110)])))
+        #expect(offered.value("answer") == "times 2026-12-24 09:00; 2026-12-25 18:30")
+        #expect(offered.isDeclined && !offered.isOpenInvite)
+        #expect(SyncNotes.parse(SyncNotes.answerInvite(notes, .times([]))).isDeclined)
+    }
+
+    @Test func aTimeIsFreeOnlyInsideOneWindow() {
+        let windows = [ReplyTimes.Window(key: "2026-12-24", start: 540, end: 660)]
+        #expect(ReplyTimes.isFree(("2026-12-24", 600), length: 60, in: windows))
+        #expect(!ReplyTimes.isFree(("2026-12-24", 630), length: 60, in: windows))
+        #expect(!ReplyTimes.isFree(("2026-12-25", 540), length: 60, in: windows))
+    }
     @Test func busyTimesAreJoinedAndNameless() {
         let busy = [ReplyTimes.Busy(start: 1350, end: 1410), .init(start: 960, end: 1020), .init(start: 1020, end: 1050), .init(start: 970, end: 980)]
         #expect(ReplyTimes.busyText(busy) == "16:00-17:30,22:30-23:30")
         #expect(ReplyTimes.busyText([]) == "")
+    }
+
+    private func offer(_ windows: [ReplyTimes.Window], _ text: String? = nil) -> ClashOffer {
+        ClashOffer(windows: windows, length: 60, acceptText: text, zoneID: "Asia/Jerusalem")
+    }
+    private let week = [ReplyTimes.Window(key: "2026-12-24", start: 540, end: 900), .init(key: "2026-12-25", start: 600, end: 840),
+                        .init(key: "2026-12-27", start: 570, end: 720), .init(key: "2026-12-28", start: 540, end: 720)]
+
+    @Test func allOnSendsWhatYouSaw() {
+        var o = offer(week)
+        #expect(o.times.map(\.id) == ["2026-12-24 540", "2026-12-25 600", "2026-12-27 570"] && o.buttonTitle == "Send")
+        #expect(o.message == "Thanks! I'm already booked then. Would one of these work: Thursday 24/12 at 9:00, Friday 25/12 at 10:00 or Sunday 27/12 at 9:30?")
+        let ready = o.press()
+        #expect(ready && o.kept.count == 3)
+        #expect(offer(week, "מעולה, נתראה").message.hasPrefix("תודה!"))
+    }
+
+    @Test func switchedOffTimesAreSwappedAndShownFirst() {
+        var o = offer(week)
+        o.times[1].isOn = false
+        #expect(o.buttonTitle == "Show other times")
+        let sent1 = o.press()
+        #expect(!sent1)
+        #expect(o.times.map(\.id) == ["2026-12-24 540", "2026-12-27 570", "2026-12-28 540"] && o.isReady)
+        // Off again: Friday, the only unused day left, at a clearly different hour. Refused times never come back.
+        o.times[2].isOn = false
+        let sent2 = o.press()
+        #expect(!sent2)
+        #expect(o.times.map(\.id) == ["2026-12-24 540", "2026-12-25 720", "2026-12-27 570"])
+        let sent3 = o.press()
+        #expect(sent3)
+    }
+
+    @Test func whenNothingElseIsFreeTheRestIsKept() {
+        var o = offer([.init(key: "2026-12-24", start: 540, end: 600), .init(key: "2026-12-25", start: 540, end: 600)])
+        o.times[0].isOn = false
+        let sent4 = o.press()
+        #expect(!sent4)
+        #expect(o.ranOut && o.times.map(\.id) == ["2026-12-25 540"])
+        o.times[0].isOn = false
+        let sent5 = o.press()
+        #expect(!sent5)
+        #expect(o.times.isEmpty && o.buttonTitle == "Ask for another time")
+        let asked = o.press()
+        #expect(asked && o.message.hasSuffix("Could we find another time?"))
+    }
+
+    @Test func theMacReadsWhatTheIPhonePublished() throws {
+        let json = #"{"updated":"2026-12-23T17:00:00Z","timeZone":"Asia/Jerusalem","busy":{"2026-12-24":"16:00-17:30,22:30-23:30"},"freeSlots":[{"date":"2026-12-23","from":"09:00","to":"23:00"},{"date":"2026-12-24","from":"09:00","to":"15:00"}]}"#
+        let week = try #require(PublishedWeek(notes: json))
+        let now = Date(timeIntervalSince1970: 1_798_047_000)   // 23 Dec 2026, 19:30 in Israel
+        #expect(week.windows(now: now) == [.init(key: "2026-12-23", start: 1290, end: 1380), .init(key: "2026-12-24", start: 540, end: 900)])
+        #expect(week.windows(now: now + 3 * 86_400).isEmpty)
+        let five = Date(timeIntervalSince1970: 1_798_124_400)   // Thursday 17:00
+        #expect(week.isBusy(from: five, to: five + 3600) && !week.isBusy(from: five + 3600, to: five + 7200))
+        #expect(PublishedWeek(notes: "not json") == nil)
     }
 }
