@@ -62,8 +62,9 @@ anything the task wasn't allowed to do (Phase 6).
 
 ## Status
 
+**Paused on 23 Dec 2026**, because the script above replaced it; keep it off while the script runs.
 Created on 22 Dec 2026 as the cloud scheduled task **"Tradeoff: Gmail → calendar"**: hourly at :48
-(Asia/Jerusalem), Sonnet 5.5, connectors limited to Gmail and Google Calendar. Manage, pause or delete it at
+(Asia/Jerusalem), Sonnet 5.5, connectors limited to Gmail and Google Calendar. Manage or delete it at
 https://claude.ai/code/routines/trig_011VgB3HvqEi28MVCVSSMKDz
 
 The live task finds the calendar by name on every run (STEP 0 below) instead of using a pasted ID, and does

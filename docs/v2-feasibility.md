@@ -645,6 +645,11 @@ STEP 8 - Label every processed thread "Tradeoff/Seen". Finish with a 3-line summ
 
 ## Phased plan (each phase stops for your test)
 
+> **Status, 23 Dec 2026:** phases 1–11 are built; phase 12 is parked (it needs a server). Every phase was tried
+> in the simulator; the checks on the iPhone and with real mail are listed under "Still to check on the phone"
+> at the end. Since 23 Dec, Gmail is read by a Google Apps Script in your own account (`google/TradeoffMail.gs`,
+> see `docs/gmail-task.md`) instead of the hourly Claude task, which is paused.
+
 1. **Importance + wake-up alarm + real times**
    - Build: data migration to real time + zone; levels and reasons; learned rules; Priority picker removed; AlarmKit wake-up.
    - Checks:
@@ -799,3 +804,16 @@ Microsoft
 
 Claude
 - [Scheduled tasks](https://code.claude.com/docs/en/web-scheduled-tasks)
+
+## Still to check on the phone
+
+- [ ] Phase 1: the wake-up alarm rings in silent mode and during a Focus; "Stop reminding me" twice applies to the category.
+- [ ] Phase 2: a locked phone speaks "Homework. Did you start?"; one tap plus Face ID opens the app listening.
+- [ ] Phase 3: "move gym to tomorrow at 6" works in airplane mode.
+- [ ] Phase 4: an event made in Tradeoff appears in Google; a Google edit comes back; no duplicates after 3 syncs.
+- [ ] Phase 5: leave-by is spoken on time; Start drive opens Waze (Apple Maps without Waze); compare 5 real trips.
+- [ ] Phases 6–7: a real invite email becomes a question in Tradeoff; a clash offers 3 free times; nothing is emailed before you answer.
+- [ ] Phase 8: sharing a WhatsApp text or screenshot gives an event preview; a reply opens the right chat with the text filled in.
+- [ ] Phase 9: WhatsApp's Shortcuts "Send Message" action works for one mapped contact; an unmapped contact never auto-sends.
+- [ ] Phase 11: after a Start drive trip, the learned drive time moves toward the real one.
+- [ ] End-to-end tests A and B above.
