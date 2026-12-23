@@ -91,7 +91,7 @@ struct PendingReply: Codable, Hashable, Identifiable {
     var id = UUID()
     var app: MessageApp
     var contactID: UUID?
-    /// Who it's for, when there's no contact ("Dana", "a group").
+    /// Who it's for, when there's no contact ("Dana", "WhatsApp chat").
     var name: String
     var text: String
     var offers: [Offer] = []

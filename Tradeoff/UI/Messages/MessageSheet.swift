@@ -234,7 +234,7 @@ struct MessageSheet: View {
     private func keepExisting(_ event: MessageEvent) {
         let offers = MessageService.offers(length: duration, in: context)
         makeReply(.booked, offers: offers, language: event.language, app: app, contact: contact,
-                  name: contact?.name ?? event.sender ?? "a group", about: title)
+                  name: contact?.name ?? event.sender ?? "\(app == .other ? "Message" : app.name) chat", about: title)
         finish("Nothing added. Here's a reply with other times.")
     }
 
@@ -311,7 +311,7 @@ struct MessageSheet: View {
         let task = MessageService.add(title: title, date: date, duration: duration, event: event, app: app, contact: contact, in: context)
         if let purpose {
             makeReply(purpose, offers: [.init(key: task.dayKey, start: task.start)], language: event.language, app: app,
-                      contact: contact, name: contact?.name ?? event.sender ?? "a group", about: title)
+                      contact: contact, name: contact?.name ?? event.sender ?? "\(app == .other ? "Message" : app.name) chat", about: title)
         }
         finish("Added \(task.title), \(when(task)).")
     }

@@ -103,6 +103,8 @@ struct RootView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { appState.openReply = nil } } }
             }
             .presentationDetents([.medium, .large])
+            // Discarded: nothing left to show.
+            .onChange(of: ReplyOutbox.shared.reply(target.id) == nil) { _, gone in if gone { appState.openReply = nil } }
         }
         .onOpenURL { url in
             // Only Shortcuts' answer about a reply. It can mark that one reply, and nothing else.

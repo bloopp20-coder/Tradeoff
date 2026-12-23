@@ -211,7 +211,8 @@ struct SettingsScreen: View {
                         Label("Swap engine test bench", systemImage: "hammer.fill")
                     }
                     Button {
-                        SharedInbox.add(text: "Dana: Can we meet tomorrow at 16:00?", image: nil)
+                        let sent = Date.now.formatted(.verbatim("\(day: .twoDigits)/\(month: .twoDigits)/\(year: .defaultDigits), \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):00", timeZone: .current, calendar: .current))
+                        SharedInbox.add(text: "[\(sent)] Dana: Can we meet tomorrow at 16:00?", image: nil)
                         AppState.shared.sharedMessage = SharedInbox.all().first
                     } label: {
                         Label("Add sample shared message", systemImage: "bubble.left")
