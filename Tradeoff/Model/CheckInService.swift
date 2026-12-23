@@ -135,8 +135,12 @@ enum CheckInService {
 
         func place(_ block: Block, on key: String, status: BlockStatus) {
             if let item = byID[block.id] {
-                let moved = item.start != block.start || item.dayKey != key
-                let changed = moved || item.duration != block.duration
+                // Compared first, on their own: the right side of || is a closure, and Release builds reject
+                // capturing a task in it.
+                let newStart = item.start != block.start, newDay = item.dayKey != key
+                let newLength = item.duration != block.duration
+                let moved = newStart || newDay
+                let changed = moved || newLength
                 item.dayKey = key
                 item.start = block.start
                 item.duration = block.duration

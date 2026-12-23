@@ -80,10 +80,13 @@ final class DriveTracker {
     static let shared = DriveTracker()
     private static let key = "leaveBy.activeDrive"
     private static let arriveWithin: CLLocationDistance = 150
+    /// Parked near it (a parking lot, a big building) also counts, once you've stopped moving.
+    private static let parkedWithin: CLLocationDistance = 300
     private static let limit: TimeInterval = 3 * 3600
 
     private var session: CLBackgroundActivitySession?
     private var updates: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
 
     var active: ActiveDrive? {
         get { UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(ActiveDrive.self, from: $0) } }
@@ -114,21 +117,27 @@ final class DriveTracker {
         }
     }
 
-    /// After a relaunch: keep following a drive that's still going.
+    /// After a relaunch, or on coming back to the app: keep following a drive that's still going, end an old one.
     func resume(now: Date = .now) {
-        guard let drive = active, updates == nil else { return }
+        guard let drive = active else { return }
         guard now.timeIntervalSince(drive.leftAt) < Self.limit else { stop(); return }
-        if canFollow, drive.askAt == nil { follow() }
+        if updates == nil, canFollow, drive.askAt == nil { follow() }
     }
 
     private func follow() {
         session = CLBackgroundActivitySession()
+        // Updates pause while you stand still, so the time limit can't depend on one arriving.
+        let left = Self.limit - Date.now.timeIntervalSince(active?.leftAt ?? .now)
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, left)))
+            if !Task.isCancelled { self?.stop() }
+        }
         updates = Task { [weak self] in
             do {
                 for try await update in CLLocationUpdate.liveUpdates(.automotiveNavigation) {
                     guard let self, !Task.isCancelled else { return }
                     guard let location = update.location else { continue }
-                    if self.handle(location) { return }
+                    if self.handle(location, parked: update.stationary) { return }
                 }
             } catch {
                 self?.stop()
@@ -137,12 +146,12 @@ final class DriveTracker {
     }
 
     /// Returns true when the drive is over.
-    private func handle(_ location: CLLocation, now: Date = .now) -> Bool {
+    private func handle(_ location: CLLocation, parked: Bool, now: Date = .now) -> Bool {
         guard var drive = active else { stop(); return true }
         guard now.timeIntervalSince(drive.leftAt) < Self.limit else { stop(); return true }
         let goal = CLLocation(latitude: drive.place.latitude, longitude: drive.place.longitude)
         guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 100,
-              location.distance(from: goal) <= Self.arriveWithin else {
+              location.distance(from: goal) <= (parked ? Self.parkedWithin : Self.arriveWithin) else {
             // Written at most every 30 seconds, so a drive doesn't mean thousands of saves.
             if drive.lastSeen.map({ now.timeIntervalSince($0) > 30 }) ?? true { drive.lastSeen = now; active = drive }
             return false
@@ -186,6 +195,8 @@ final class DriveTracker {
     func stop() {
         updates?.cancel()
         updates = nil
+        timeout?.cancel()
+        timeout = nil
         session?.invalidate()
         session = nil
         active = nil

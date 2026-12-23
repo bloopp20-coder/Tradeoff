@@ -43,6 +43,8 @@ struct TaskEditorSheet: View {
     var hasPeople = false
     /// Opens Waze or Maps. Only for a saved task that has a place.
     var onStartDrive: (() -> Void)?
+    /// The place as saved: Start drive goes there, so it hides while you're changing it.
+    private let savedPlace: Place?
     let onSave: (TaskDraft, Date) -> Void
     var onDelete: (() -> Void)?
     var onDuplicate: (() -> Void)?
@@ -82,6 +84,7 @@ struct TaskEditorSheet: View {
         self.postponeCount = postponeCount
         self.hasPeople = hasPeople
         self.onStartDrive = onStartDrive
+        savedPlace = draft.place
         self.onSave = onSave
         self.onDelete = onDelete
         self.onDuplicate = onDuplicate
@@ -329,7 +332,7 @@ struct TaskEditorSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 14).padding(.bottom, 12)
             }
-            if let onStartDrive, draft.place != nil {
+            if let onStartDrive, let savedPlace, draft.place == savedPlace {
                 Button(action: onStartDrive) {
                     Label("Start drive", systemImage: "car.fill").frame(maxWidth: .infinity)
                 }

@@ -96,6 +96,7 @@ struct ReplyCard: View {
     private func explanation(_ route: ReplyOutbox.Route, _ reply: PendingReply) -> String {
         switch route {
         case .shortcut: "Sends it to \(reply.name) through your shortcut when you tap Send."
+        case .link where reply.app.needsEmail: "Opens \(reply.app.name) with this text, and copies it in case it's missing there. You press send."
         case .link: "Opens \(reply.app.name) with this text. You press send there."
         case .messages: "Opens a message with this text. You press send there."
         case .copy(nil): "Copies the text, so you can paste it where the message came from."
@@ -122,6 +123,8 @@ struct ReplyCard: View {
         case .shortcut:
             outbox.runShortcut(id)
         case .link(let url):
+            // Outlook and Teams sometimes open without the text, so it's also ready to paste.
+            if reply.app.needsEmail { UIPasteboard.general.string = reply.text }
             open(url, reply)
         case .messages:
             if MFMessageComposeViewController.canSendText() { composing = true }

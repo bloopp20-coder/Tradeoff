@@ -150,6 +150,7 @@ struct RootView: View {
             if phase == .active {
                 HubSync.sync(in: context)   // full compare-and-repair on every return
                 TravelService.refresh(in: context)
+                DriveTracker.shared.resume()
                 openSharedMessage()
                 moveMissedTasks()
                 askAboutCurrentTask()

@@ -210,6 +210,12 @@ struct SettingsScreen: View {
                     } label: {
                         Label("Swap engine test bench", systemImage: "hammer.fill")
                     }
+                    Button {
+                        SharedInbox.add(text: "Dana: Can we meet tomorrow at 16:00?", image: nil)
+                        AppState.shared.sharedMessage = SharedInbox.all().first
+                    } label: {
+                        Label("Add sample shared message", systemImage: "bubble.left")
+                    }
                     if HubSync.isLinked {
                         Button {
                             HubSync.addSampleGmailEvents()
@@ -225,7 +231,7 @@ struct SettingsScreen: View {
                 }
 
                 Section {
-                    Label("Everything stays on this iPhone, unless you link a calendar in Connections.", systemImage: "lock.shield.fill")
+                    Label("Everything stays on this iPhone, unless you link a calendar in Connections or send a reply yourself. Drive times and place searches ask Apple Maps.", systemImage: "lock.shield.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

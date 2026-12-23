@@ -60,8 +60,8 @@ struct MessageSheet: View {
         }
         .interactiveDismissDisabled(outcome == nil)
         .task { await read() }
-        .onChange(of: duration) { check() }
-        .onChange(of: title) { check() }
+        .onChange(of: duration) { check(prepare: false) }
+        .onChange(of: title) { check(prepare: false) }
         .sheet(isPresented: $picking) {
             ContactPicker(wantsEmail: app.needsEmail) { contact in
                 picking = false
@@ -102,9 +102,10 @@ struct MessageSheet: View {
         }
     }
 
-    private func check() {
+    /// - Parameter prepare: off while typing: the day itself hasn't changed.
+    private func check(prepare: Bool = true) {
         guard let event, outcome == nil else { return }
-        MessageService.prepare(date, in: context)
+        if prepare { MessageService.prepare(date, in: context) }
         candidates = event.kind == .invite ? [] : MessageService.candidates(for: event, contact: contact, in: context)
         twin = MessageService.existing(event, title: title, date: date, in: context)
         clashes = timeIsSet && twin == nil

@@ -532,7 +532,7 @@ STEP 8 - Label every processed thread "Tradeoff/Seen". Finish with a 3-line summ
 | WhatsApp open-with-text | Yes (1-to-1) | No groups | S | Free |
 | WhatsApp auto-press | Maybe | Depends on WhatsApp's Shortcuts action; one shortcut per contact | M | Free |
 | Slack / Outlook / Teams | Personal: partly. Work: needs company | Teams personal: impossible | M each | Free |
-| Learning drive times | Yes | Needs Always location, or asking you | M | Free |
+| Learning drive times | Yes | "While Using" location during the drive, or asking you | M | Free |
 | Navigation Connect | Not now | Preview, needs a backend, no CarPlay, Israel unknown | L | Free in preview, then unknown |
 
 **Minimum iOS:** your phone is on 27.2.1.
@@ -692,17 +692,19 @@ STEP 8 - Label every processed thread "Tradeoff/Seen". Finish with a 3-line summ
    - Checks:
      - a conflicting invite produces a draft in the thread, to the sender only, with 3 sensible times and no event names;
      - taking one of those times triggers a warning.
-8. **Share extension + WhatsApp replies**
+8. **Share extension + WhatsApp replies** (built, not yet tested on the phone)
    - Checks:
      - a shared WhatsApp text or screenshot becomes an event preview;
      - a conflict reply opens the right chat with the text filled in.
-9. **WhatsApp auto-press**
+9. **WhatsApp auto-press** (built; WhatsApp's "Send Message" action still has to be confirmed on the phone)
    - Checks:
      - for a Shortcuts-enabled contact, one tap in Tradeoff sends and shows "Sent (Shortcuts confirmed)";
      - airplane mode → the error path warns before reopening;
      - an unmapped contact never auto-sends.
-10. **Slack**, then **Outlook** and **Teams** (personal and approved accounts only).
-11. **Learning real drive times:** after 5 trips to one place, the prediction moves toward reality.
+10. **Slack**, then **Outlook** and **Teams** (personal and approved accounts only). Built as Share + reply. Reading them automatically isn't built.
+11. **Learning real drive times:** after 5 trips to one place, the prediction moves toward reality. (built, not yet tested on the phone)
+   - Follows location only from Start drive until arrival (or 3 hours), with "While Using" permission.
+   - With location off, it asks "Are you there yet?" instead.
 12. **Navigation Connect experiment:** only after decision 6 and only if you accept a small server.
 
 ## The two end-to-end tests
