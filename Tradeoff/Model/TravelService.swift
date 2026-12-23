@@ -8,7 +8,7 @@ import UIKit
 /// Drive times for tasks with a place, and the Start drive button.
 ///
 /// Drive times come from Apple's MapKit, on this iPhone, for free. In Israel MapKit has no live traffic,
-/// so Tradeoff also learns how long drives to each place really take (from Start drive to "I started").
+/// so Tradeoff also learns how long drives to each place really take (see `DriveTracker`).
 /// iOS can't run code at a chosen time, so estimates are refreshed whenever Tradeoff runs:
 /// opening the app, background refresh and the Sync Tradeoff action.
 @MainActor
@@ -16,7 +16,6 @@ enum TravelService {
     static let settingKey = "leaveBy.on"
     static let bufferKey = "leaveBy.buffer"
     static let homeKey = "leaveBy.home"
-    private static let factorsKey = "leaveBy.factors"
     private static var refreshing = false
     /// Location text the map couldn't find this session. Kept as text (so Google's copy isn't wiped), not searched again.
     private static var notFound: Set<String> = []
@@ -45,7 +44,7 @@ enum TravelService {
     /// The drive for a task, from its last estimate and what Tradeoff learned about the place.
     static func drive(for task: TaskItem, now: Date = .now) -> Drive? {
         guard let place = task.place, let estimate = task.driveEstimate, let start = task.startDate else { return nil }
-        let minutes = LeaveBy.driveMinutes(estimate: estimate, learnedFactor: factor(for: place))
+        let minutes = DriveLog.minutes(estimate: estimate, to: place, leaving: start.addingTimeInterval(-Double(estimate) * 60))
         let old = task.driveEstimatedAt.map { now.timeIntervalSince($0) > 2 * 3600 } ?? true
         return Drive(minutes: minutes, isEstimate: old,
                      leaveAt: LeaveBy.leaveAt(start: start, driveMinutes: minutes, bufferMinutes: bufferMinutes))
@@ -94,15 +93,21 @@ enum TravelService {
         }
     }
 
-    private static func estimate(from origin: MKMapItem?, to place: Place, arriving: Date) async -> Int? {
+    private static func estimate(from origin: MKMapItem?, to place: Place, arriving: Date?) async -> Int? {
         let request = MKDirections.Request()
         request.source = origin ?? MKMapItem.forCurrentLocation()
         request.destination = MKMapItem(location: CLLocation(latitude: place.latitude, longitude: place.longitude),
                                         address: nil)
         request.transportType = .automobile
-        request.arrivalDate = arriving
+        if let arriving { request.arrivalDate = arriving }
         guard let eta = try? await MKDirections(request: request).calculateETA() else { return nil }
         return max(1, Int((eta.expectedTravelTime / 60).rounded(.up)))
+    }
+
+    /// The map's drive time from this iPhone's location, right now.
+    static func minutesFromHere(to place: Place) async -> Int? {
+        guard let location = await LocationOnce.shared.current() else { return nil }
+        return await estimate(from: MKMapItem(location: location, address: nil), to: place, arriving: nil)
     }
 
     /// Where the drive starts: this iPhone's location if Tradeoff may use it, otherwise Home.
@@ -135,30 +140,13 @@ enum TravelService {
         return Place(name: name, address: street, latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
 
-    // MARK: Learning
-
-    private static func factor(for place: Place) -> Double {
-        (UserDefaults.standard.dictionary(forKey: factorsKey) as? [String: Double])?[place.key] ?? 1
-    }
-
-    /// Called when a task with a place starts. If you tapped Start drive for it, the real drive teaches the factor.
-    static func arrived(_ task: TaskItem, now: Date = .now) {
-        guard let place = task.place, let left = task.driveStartedAt, let estimate = task.driveEstimate else { return }
-        task.driveStartedAt = nil
-        let actual = Int(now.timeIntervalSince(left) / 60)
-        var factors = (UserDefaults.standard.dictionary(forKey: factorsKey) as? [String: Double]) ?? [:]
-        let next = LeaveBy.learn(factor: factors[place.key] ?? 1, estimate: estimate, actual: actual)
-        factors[place.key] = next
-        UserDefaults.standard.set(factors, forKey: factorsKey)
-        task.log("The drive took \(actual) min (MapKit said \(estimate)). Future drives here are adjusted.")
-    }
-
     // MARK: Start drive
 
     /// Waze, navigating, if it's installed. Otherwise Apple Maps with driving directions.
     static func startDrive(to task: TaskItem) {
         guard let place = task.place else { return }
         task.driveStartedAt = .now
+        DriveTracker.shared.start(task, to: place)
         if let waze = URL(string: "waze://"), UIApplication.shared.canOpenURL(waze),
            let url = URL(string: "https://waze.com/ul?ll=\(place.latitude),\(place.longitude)&navigate=yes") {
             UIApplication.shared.open(url)

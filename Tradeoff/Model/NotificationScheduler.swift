@@ -21,6 +21,9 @@ enum NotificationScheduler {
     static let reminderCategory = "REMINDER"
     static let leaveCategory = "LEAVE_BY"
     static let startDriveAction = "START_DRIVE"
+    static let arrivedCategory = "ARRIVED"
+    static let arrivedAction = "IM_HERE"
+    static let stillDrivingAction = "STILL_DRIVING"
     static let autoMoveKey = "autoMoveMissed"
     /// Minutes after the grace period at which the nudges repeat if the task still hasn't started.
     static let nudgeSteps = [0, 15, 30]
@@ -46,7 +49,13 @@ enum NotificationScheduler {
                                          icon: UNNotificationActionIcon(systemImageName: "car.fill"))
         let leave = UNNotificationCategory(identifier: leaveCategory, actions: [drive, stop],
                                            intentIdentifiers: [], options: [])
-        center.setNotificationCategories([checkIn, reminder, review, leave])
+        let here = UNNotificationAction(identifier: arrivedAction, title: "I'm here", options: [],
+                                        icon: UNNotificationActionIcon(systemImageName: "mappin.circle.fill"))
+        let driving = UNNotificationAction(identifier: stillDrivingAction, title: "Still driving", options: [],
+                                           icon: UNNotificationActionIcon(systemImageName: "car.fill"))
+        let arrived = UNNotificationCategory(identifier: arrivedCategory, actions: [here, driving],
+                                             intentIdentifiers: [], options: [])
+        center.setNotificationCategories([checkIn, reminder, review, leave, arrived])
     }
 
     /// Asks once; iOS remembers the answer.
@@ -177,6 +186,15 @@ enum NotificationScheduler {
             if let review = EveningReview.request(dayKey: key, items: items.filter { $0.dayKey == key }, now: now) {
                 requests.append(review)
             }
+        }
+
+        // Location is off, so ask when you get there. Silent while you drive.
+        if let drive = DriveTracker.shared.active, let askAt = drive.askAt, askAt > now {
+            let content = UNMutableNotificationContent()
+            content.title = "Are you at \(drive.place.name) yet?"
+            content.body = "Hold to answer once you've parked. It teaches Tradeoff how long this drive takes."
+            content.categoryIdentifier = arrivedCategory
+            requests.append((askAt, request("arrived", content, askAt)))
         }
 
         WidgetBridge.publish(items, now: now)

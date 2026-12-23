@@ -18,17 +18,6 @@ public enum LeaveBy {
         return driveMinutes + bufferMinutes
     }
 
-    /// Learns how long drives to a place really take, compared with the estimate.
-    /// Each real drive moves the factor a third of the way, so one bad day doesn't swing it.
-    /// Drives that can't be right (under a third or over three times the estimate) are ignored.
-    public static func learn(factor: Double, estimate: Int, actual: Int) -> Double {
-        guard estimate > 0, actual > 0 else { return factor }
-        let ratio = Double(actual) / Double(estimate)
-        guard ratio >= 1.0 / 3, ratio <= 3 else { return factor }
-        let next = factor + (ratio - factor) / 3
-        return min(2.5, max(0.6, next))
-    }
-
     /// The spoken line: "Leave for Dentist now. About 25 minutes' drive."
     public static func line(title: String, driveMinutes: Int, isEstimate: Bool) -> String {
         let drive = isEstimate ? "about \(driveMinutes) minutes' drive, from the last estimate"

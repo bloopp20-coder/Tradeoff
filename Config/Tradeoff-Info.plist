@@ -9,14 +9,31 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>waze</string>
 		<string>googlegmail</string>
+		<string>whatsapp</string>
+		<string>shortcuts</string>
+		<string>slack</string>
+		<string>ms-outlook</string>
+		<string>msteams</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tradeoff.planner</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tradeoff</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tradeoff works out the drive to your task's location, so it can tell you when to leave. Your location stays on this iPhone.</string>
+	<string>Tradeoff works out the drive to your task's location, so it can tell you when to leave. After you tap Start drive, it also notes when you arrive, to learn how long the drive really takes. Your location stays on this iPhone.</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Tradeoff sets a real alarm for your wake-up, so it rings even in silent mode.</string>
 </dict>

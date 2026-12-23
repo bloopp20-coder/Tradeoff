@@ -137,8 +137,8 @@ struct SettingsScreen: View {
                         ConnectionsScreen()
                     } label: {
                         LabeledContent {
-                            if AppState.shared.syncReviewCount > 0 {
-                                Text("\(AppState.shared.syncReviewCount) waiting").foregroundStyle(.orange)
+                            if AppState.shared.syncReviewCount + ReplyOutbox.shared.waiting.count > 0 {
+                                Text("\(AppState.shared.syncReviewCount + ReplyOutbox.shared.waiting.count) waiting").foregroundStyle(.orange)
                             } else {
                                 Text(HubSync.isLinked ? "Linked" : "Not linked")
                             }
@@ -147,7 +147,7 @@ struct SettingsScreen: View {
                         }
                     }
                 } footer: {
-                    Text("Sync your tasks with a Tradeoff calendar in Google.")
+                    Text("Sync with a Tradeoff calendar in Google, and see replies waiting to be sent.")
                 }
 
                 LeaveBySettings()

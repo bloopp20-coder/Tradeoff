@@ -48,7 +48,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        MainActor.assumeIsolated { NotificationScheduler.registerCategories() }
+        MainActor.assumeIsolated {
+            NotificationScheduler.registerCategories()
+            DriveTracker.shared.resume()
+        }
         return true
     }
 
@@ -82,6 +85,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             AppState.shared.reviewDayKey = reviewDay
             return
         }
+        if category == NotificationScheduler.arrivedCategory {
+            if action == NotificationScheduler.arrivedAction { DriveTracker.shared.confirmArrival() }
+            if action == NotificationScheduler.stillDrivingAction { DriveTracker.shared.askAgain() }
+            NotificationScheduler.reschedule(in: AppDelegate.container.mainContext)
+            return
+        }
         guard let id = taskID else { return }
         let context = AppDelegate.container.mainContext
         let item = try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { $0.id == id })).first
@@ -105,6 +114,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if let item {
                 TravelService.startDrive(to: item)
                 try? context.save()
+                NotificationScheduler.reschedule(in: context)
             }
         case NotificationScheduler.somethingElseAction:
             AppState.shared.checkInSkipsQuestion = true

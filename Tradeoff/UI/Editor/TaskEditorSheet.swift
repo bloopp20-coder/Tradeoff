@@ -39,6 +39,10 @@ struct TaskEditorSheet: View {
     /// Read-only info shown at the bottom.
     var activityLog: [String] = []
     var postponeCount = 0
+    /// Someone else is in it (it came from a message), which makes it Important.
+    var hasPeople = false
+    /// Opens Waze or Maps. Only for a saved task that has a place.
+    var onStartDrive: (() -> Void)?
     let onSave: (TaskDraft, Date) -> Void
     var onDelete: (() -> Void)?
     var onDuplicate: (() -> Void)?
@@ -64,7 +68,7 @@ struct TaskEditorSheet: View {
     private enum Field: Hashable { case title, newSubtask, notes, subtask(UUID) }
 
     init(draft: TaskDraft, date: Date = .now, isNew: Bool, showsDate: Bool = true, isRoutineTask: Bool = false,
-         activityLog: [String] = [], postponeCount: Int = 0,
+         activityLog: [String] = [], postponeCount: Int = 0, hasPeople: Bool = false, onStartDrive: (() -> Void)? = nil,
          onSave: @escaping (TaskDraft, Date) -> Void, onDelete: (() -> Void)? = nil,
          onDuplicate: (() -> Void)? = nil, onRepeat: ((RepeatRule, TaskDraft, Date) -> Void)? = nil) {
         var d = draft
@@ -76,6 +80,8 @@ struct TaskEditorSheet: View {
         self.isRoutineTask = isRoutineTask
         self.activityLog = activityLog
         self.postponeCount = postponeCount
+        self.hasPeople = hasPeople
+        self.onStartDrive = onStartDrive
         self.onSave = onSave
         self.onDelete = onDelete
         self.onDuplicate = onDuplicate
@@ -229,7 +235,7 @@ struct TaskEditorSheet: View {
         ImportanceService.decide(title: draft.title, categoryID: draft.categoryID, isFixed: draft.isHard,
                                  dueDate: draft.dueDate, postponed: postponeCount, override: draft.importanceOverride,
                                  routineBlockID: (isRoutineTask || !showsDate) ? draft.id : nil, rules: rules,
-                                 hasPlace: draft.place != nil)
+                                 hasPlace: draft.place != nil, hasPeople: hasPeople)
     }
 
     private var reminderRow: some View {
@@ -322,6 +328,13 @@ struct TaskEditorSheet: View {
                 Text("You'll get a “time to leave” alert based on the drive, plus \(TravelService.bufferMinutes) min to spare.")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 14).padding(.bottom, 12)
+            }
+            if let onStartDrive, draft.place != nil {
+                Button(action: onStartDrive) {
+                    Label("Start drive", systemImage: "car.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .padding(.horizontal, 14).padding(.bottom, 14)
             }
         }
     }

@@ -41,13 +41,8 @@ enum ReplyService {
     }
 
     private static func preferencesJSON(in context: ModelContext, now: Date) -> String {
-        let todayKey = DayKey.key(for: now)
-        let keys = (0..<7).compactMap { WallClock.key(todayKey, plusDays: $0, zoneID: AppClock.zoneID) }
-        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
-        let rules = self.rules(tasks: tasks.filter { $0.dayKey == todayKey })
-        let windows = ReplyTimes.windows(days: keys.map { key in
-            ReplyTimes.DayInput(key: key, busy: busy(tasks.filter { $0.dayKey == key }))
-        }, now: TimeFormat.minuteOfDay(now), rules: rules)
+        let rules = self.rules(tasks: CheckInService.items(on: DayKey.key(for: now), in: context))
+        let windows = freeWindows(in: context, now: now)
 
         let payload: [String: Any] = [
             "v": 1,
@@ -63,6 +58,20 @@ enum ReplyService {
         ]
         let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    /// Free stretches over the next 7 days, around everything in Tradeoff.
+    static func freeWindows(in context: ModelContext, now: Date = .now, meetingLength: Minute = 60) -> [ReplyTimes.Window] {
+        let todayKey = DayKey.key(for: now)
+        let keys = (0..<7).compactMap { WallClock.key(todayKey, plusDays: $0, zoneID: AppClock.zoneID) }
+        // Days you haven't opened yet have no routine tasks: create them first, or a class would look like free time.
+        for date in keys.compactMap(DayKey.date(from:)) { RoutineApplier.ensureMaterialized(date, in: context) }
+        let tasks = (try? context.fetch(FetchDescriptor<TaskItem>(predicate: #Predicate { keys.contains($0.dayKey) }))) ?? []
+        var rules = self.rules(tasks: tasks.filter { $0.dayKey == todayKey })
+        rules.meetingLength = meetingLength
+        return ReplyTimes.windows(days: keys.map { key in
+            ReplyTimes.DayInput(key: key, busy: busy(tasks.filter { $0.dayKey == key }))
+        }, now: TimeFormat.minuteOfDay(now), rules: rules)
     }
 
     /// "09:05": the 24-hour form the task reads and writes.
@@ -130,6 +139,19 @@ enum ReplyService {
         warned.insert(draft.draftID)
         UserDefaults.standard.set(Array(warned), forKey: warnedKey)
         NotificationScheduler.confirm("The reply about \(title) offers \(describe(first)), which is now taken. Change it in Gmail before sending.")
+    }
+
+    /// The same check for a reply written on this iPhone that you haven't sent.
+    static func takenTimes(_ reply: PendingReply, in context: ModelContext) -> [(key: String, start: Minute)] {
+        takenTimes(Draft(draftID: reply.id.uuidString, to: "", text: "", times: reply.times), in: context, excluding: nil)
+    }
+
+    static func warnAboutReplies(in context: ModelContext) {
+        for reply in ReplyOutbox.shared.waiting where reply.state == .draft && reply.warnedTaken != true {
+            guard let first = takenTimes(reply, in: context).first else { continue }
+            ReplyOutbox.shared.update(reply.id) { $0.warnedTaken = true }
+            NotificationScheduler.confirm("Your reply to \(reply.name) offers \(describe(first)), which is now taken. Change it before sending.")
+        }
     }
 
     static func describe(_ time: (key: String, start: Minute)) -> String {

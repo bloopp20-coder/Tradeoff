@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* SwapEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000002 /* SwapEngine */; };
 		A10000000000000000000020 /* TradeoffWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000021 /* TradeoffWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000101 /* TradeoffShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* TradeoffShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000103 /* SwapEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000104 /* SwapEngine */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,6 +20,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = A10000000000000000000023;
 			remoteInfo = TradeoffWidgets;
+		};
+		A10000000000000000000105 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000000C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000106;
+			remoteInfo = TradeoffShare;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -29,6 +38,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A10000000000000000000020 /* TradeoffWidgets.appex in Embed Foundation Extensions */,
+				A10000000000000000000101 /* TradeoffShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -38,6 +48,7 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000003 /* Tradeoff.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tradeoff.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000021 /* TradeoffWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TradeoffWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000102 /* TradeoffShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TradeoffShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -54,6 +65,16 @@
 		A1000000000000000000002D /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000107 /* TradeoffShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = TradeoffShare;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000108 /* Inbox */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Inbox;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -74,6 +95,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000109 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000103 /* SwapEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -83,6 +112,8 @@
 				A10000000000000000000004 /* Tradeoff */,
 				A10000000000000000000025 /* TradeoffWidgets */,
 				A1000000000000000000002D /* Shared */,
+				A10000000000000000000107 /* TradeoffShare */,
+				A10000000000000000000108 /* Inbox */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -92,6 +123,7 @@
 			children = (
 				A10000000000000000000003 /* Tradeoff.app */,
 				A10000000000000000000021 /* TradeoffWidgets.appex */,
+				A10000000000000000000102 /* TradeoffShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -112,10 +144,12 @@
 			);
 			dependencies = (
 				A10000000000000000000027 /* PBXTargetDependency */,
+				A1000000000000000000010A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000004 /* Tradeoff */,
 				A1000000000000000000002D /* Shared */,
+				A10000000000000000000108 /* Inbox */,
 			);
 			name = Tradeoff;
 			packageProductDependencies = (
@@ -148,6 +182,30 @@
 			productReference = A10000000000000000000021 /* TradeoffWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A10000000000000000000106 /* TradeoffShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1000000000000000000010B /* Build configuration list for PBXNativeTarget "TradeoffShare" */;
+			buildPhases = (
+				A1000000000000000000010C /* Sources */,
+				A10000000000000000000109 /* Frameworks */,
+				A1000000000000000000010D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000107 /* TradeoffShare */,
+				A10000000000000000000108 /* Inbox */,
+			);
+			name = TradeoffShare;
+			packageProductDependencies = (
+				A10000000000000000000104 /* SwapEngine */,
+			);
+			productName = TradeoffShare;
+			productReference = A10000000000000000000102 /* TradeoffShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -162,6 +220,9 @@
 						CreatedOnToolsVersion = 26.0;
 					};
 					A10000000000000000000023 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					A10000000000000000000106 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -185,6 +246,7 @@
 			targets = (
 				A10000000000000000000008 /* Tradeoff */,
 				A10000000000000000000023 /* TradeoffWidgets */,
+				A10000000000000000000106 /* TradeoffShare */,
 			);
 		};
 /* End PBXProject section */
@@ -198,6 +260,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1000000000000000000002A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000010D /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -221,6 +290,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1000000000000000000010C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -228,6 +304,11 @@
 			isa = PBXTargetDependency;
 			target = A10000000000000000000023 /* TradeoffWidgets */;
 			targetProxy = A10000000000000000000022 /* PBXContainerItemProxy */;
+		};
+		A1000000000000000000010A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000106 /* TradeoffShare */;
+			targetProxy = A10000000000000000000105 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -459,6 +540,58 @@
 			};
 			name = Release;
 		};
+		A1000000000000000000010E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/TradeoffShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/TradeoffShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Tradeoff;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tradeoff.planner.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A1000000000000000000010F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/TradeoffShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/TradeoffShare-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Tradeoff;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tradeoff.planner.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -489,6 +622,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1000000000000000000010B /* Build configuration list for PBXNativeTarget "TradeoffShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1000000000000000000010E /* Debug */,
+				A1000000000000000000010F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -500,6 +642,11 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		A10000000000000000000002 /* SwapEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000000000000000000000E /* XCLocalSwiftPackageReference "Packages/SwapEngine" */;
+			productName = SwapEngine;
+		};
+		A10000000000000000000104 /* SwapEngine */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A1000000000000000000000E /* XCLocalSwiftPackageReference "Packages/SwapEngine" */;
 			productName = SwapEngine;

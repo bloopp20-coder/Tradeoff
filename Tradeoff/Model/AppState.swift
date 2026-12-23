@@ -34,6 +34,11 @@ final class AppState {
     /// Calendar changes waiting for a yes (deletes, conflicts on Fixed or Critical tasks, look-alikes).
     var syncReviewCount = 0
 
+    /// A message you shared, open in its sheet.
+    var sharedMessage: SharedMessage?
+    /// A reply to show because Shortcuts reported back about it.
+    var openReply: UUID?
+
     /// Days that don't fit and are waiting for an answer. Shown as a badge.
     var overloadedDays: Set<String> = []
 

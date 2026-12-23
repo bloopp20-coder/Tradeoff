@@ -18,6 +18,21 @@ struct ConnectionsScreen: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    MessageAppsScreen()
+                } label: {
+                    LabeledContent {
+                        if !ReplyOutbox.shared.waiting.isEmpty {
+                            Text("\(ReplyOutbox.shared.waiting.count) to send").foregroundStyle(.orange)
+                        }
+                    } label: {
+                        Label("Message apps", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+            } footer: {
+                Text("Share a message to Tradeoff from WhatsApp, Messages, Slack, Outlook or Teams, and reply in the same app.")
+            }
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let linked {

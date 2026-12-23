@@ -1073,19 +1073,6 @@ struct LeaveByTests {
         #expect(LeaveBy.busyBefore(driveMinutes: nil, bufferMinutes: 10) == 0)
     }
 
-    @Test func learningMovesSlowlyAndIgnoresNonsense() {
-        // Drives take 30 min where MapKit says 20: the factor creeps up from 1.
-        var factor = 1.0
-        factor = LeaveBy.learn(factor: factor, estimate: 20, actual: 30)
-        #expect(abs(factor - (1 + 0.5 / 3)) < 0.0001)
-        for _ in 0..<10 { factor = LeaveBy.learn(factor: factor, estimate: 20, actual: 30) }
-        #expect(abs(factor - 1.5) < 0.02)
-        #expect(LeaveBy.driveMinutes(estimate: 20, learnedFactor: factor) == 30)
-        // A drive that stopped for an hour of shopping doesn't count.
-        #expect(LeaveBy.learn(factor: 1.2, estimate: 20, actual: 90) == 1.2)
-        #expect(LeaveBy.learn(factor: 1.2, estimate: 0, actual: 20) == 1.2)
-    }
-
     @Test func spokenLineSaysWhenItsAnEstimate() {
         #expect(LeaveBy.line(title: "Dentist", driveMinutes: 25, isEstimate: false)
                 == "Leave for Dentist now. About 25 minutes' drive.")

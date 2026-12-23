@@ -476,7 +476,7 @@ enum HubSync {
             event.location = task.placeAddress
         }
         event.notes = SyncNotes.compose(userNotes: task.notes, id: task.id, level: task.level, fixed: task.isHard,
-                                        extra: extraLines(for: event))
+                                        extra: extraLines(for: event, task: task))
         try? store.save(event, span: .thisEvent, commit: false)
     }
 
@@ -484,19 +484,25 @@ enum HubSync {
     private static func writeBlock(_ task: TaskItem, to event: EKEvent) {
         let user = SyncNotes.parse(event.notes).userNotes
         event.notes = SyncNotes.compose(userNotes: user, id: task.id, level: task.level, fixed: task.isHard,
-                                        extra: extraLines(for: event))
+                                        extra: extraLines(for: event, task: task))
         try? store.save(event, span: .thisEvent, commit: false)
     }
 
     /// The lines other tools wrote into the block, kept as they are. When Tradeoff takes over an event the Gmail task
     /// added, it removes that event's calendar alerts (Tradeoff reminds you itself) and notes "alerts: tradeoff",
     /// so the task doesn't add them back. One reminder, not two.
-    private static func extraLines(for event: EKEvent) -> [String] {
+    private static func extraLines(for event: EKEvent, task: TaskItem) -> [String] {
         var extra = SyncNotes.parse(event.notes).extra
         let fromTask = extra.contains { $0.lowercased().hasPrefix("added-by:") }
         if fromTask && !extra.contains(where: { $0.lowercased() == "alerts: tradeoff" }) {
             event.alarms = nil
             extra.append("alerts: tradeoff")
+        }
+        // A task from a shared message says which app and who, like the Gmail task's events. Never the message itself.
+        if let source = task.sourceApp, source != "other", !extra.contains("source: \(source)") {
+            extra.append("source: \(source)")
+            if let id = task.sourceMessageID { extra.append("message: \(id)") }
+            if let from = task.sourceSender { extra.append("from: \(from.replacingOccurrences(of: "\n", with: " "))") }
         }
         return extra
     }
@@ -609,6 +615,9 @@ enum HubSync {
         if let level = parsed.level, level != .normal { draft.importanceOverride = min(level, .critical) }
         let task = TaskItem(dayKey: key, draft: draft)
         if let id = parsed.id { task.id = id }   // keeps the id the event already carries
+        task.sourceApp = parsed.value("source")
+        task.sourceSender = parsed.value("from")
+        task.sourceMessageID = parsed.value("message")
         pull(event, into: task)
         task.log("Came from Google Calendar.")
         context.insert(task)

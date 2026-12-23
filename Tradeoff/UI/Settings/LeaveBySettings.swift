@@ -22,11 +22,12 @@ struct LeaveBySettings: View {
                     }
                 }
                 .foregroundStyle(.primary)
+                NavigationLink("Learned drive times") { DriveTimesScreen() }
             }
         } header: {
             Text("Driving")
         } footer: {
-            Text("Give a task a location and Tradeoff says when to leave, with Start drive opening Waze (or Apple Maps). Drive times come from Apple Maps, which has no live traffic in Israel, so Tradeoff learns how long your drives really take. Home is used when location is off.")
+            Text("Give a task a location and Tradeoff says when to leave, with Start drive opening Waze (or Apple Maps). Drive times come from Apple Maps, which has no live traffic in Israel, so Tradeoff learns how long your drives really take: it follows your location only from Start drive until you arrive. Home is used when location is off.")
         }
         .onChange(of: on) { NotificationScheduler.reschedule(in: context) }
         .onChange(of: buffer) { NotificationScheduler.reschedule(in: context) }

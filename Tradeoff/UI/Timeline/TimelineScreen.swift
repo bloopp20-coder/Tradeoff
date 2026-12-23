@@ -37,7 +37,10 @@ struct TimelineScreen: View {
             RoutineApplier.seedIfNeeded(in: context)
             RoutineApplier.migrateIfNeeded(in: context)
             for day in week { RoutineApplier.ensureMaterialized(day, in: context) }
-            CalendarSync.sync(days: week, in: context)
+            // The next 7 days too, whichever week is showing: reply times are offered from them.
+            let today = calendar.startOfDay(for: .now)
+            let ahead = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            CalendarSync.sync(days: week + ahead.filter { !week.contains($0) }, in: context)
         }
         .sheet(isPresented: $showCalendar) {
             NavigationStack {

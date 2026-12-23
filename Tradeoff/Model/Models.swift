@@ -136,6 +136,11 @@ final class TaskItem {
     var driveEstimatedAt: Date?
     /// Set when you tap Start drive, to learn how long the drive really took.
     var driveStartedAt: Date?
+    /// The message it came from: which app (a `MessageApp`), who sent it, and the message's id.
+    var sourceApp: String?
+    var sourceSender: String?
+    var sourceMessageID: String?
+    var sourceContactID: UUID?
 
     init(dayKey: String, draft: TaskDraft, routineID: UUID? = nil) {
         self.dayKey = dayKey

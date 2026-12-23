@@ -30,6 +30,11 @@ struct ReviewTarget: Identifiable {
     let id: String
 }
 
+/// Which reply Shortcuts reported back about.
+struct ReplyTarget: Identifiable {
+    let id: UUID
+}
+
 /// Which task the check-in sheet is about.
 struct CheckInTarget: Identifiable {
     let id: UUID
@@ -87,6 +92,24 @@ struct RootView: View {
         .sheet(item: reviewBinding) { target in
             ReviewSheet(dayKey: target.id)
         }
+        .sheet(item: Binding(get: { appState.sharedMessage }, set: { appState.sharedMessage = $0 }), onDismiss: openSharedMessage) {
+            MessageSheet(message: $0)
+        }
+        .sheet(item: Binding(get: { appState.openReply.map(ReplyTarget.init) }, set: { appState.openReply = $0?.id })) { target in
+            NavigationStack {
+                Form { ReplyCard(id: target.id) }
+                    .navigationTitle("Reply")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { appState.openReply = nil } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .onOpenURL { url in
+            // Only Shortcuts' answer about a reply. It can mark that one reply, and nothing else.
+            guard let back = ReplyLinks.callback(url),
+                  let id = ReplyOutbox.shared.receive(back.outcome, attempt: back.attempt) else { return }
+            if !isBusy { appState.openReply = id }
+        }
         .sheet(item: checkInBinding, onDismiss: {
             // The next natural moment to ask about an overloaded day.
             OverloadService.checkInClosed(in: context)
@@ -113,6 +136,7 @@ struct RootView: View {
             NotificationScheduler.reschedule(in: context)
             // While the app is open, tidy up tasks that ran out without being started.
             while !Task.isCancelled {
+                openSharedMessage()
                 moveMissedTasks()
                 askAboutCurrentTask()
                 OverloadService.check(in: context, canAsk: canAskOverload)
@@ -126,6 +150,7 @@ struct RootView: View {
             if phase == .active {
                 HubSync.sync(in: context)   // full compare-and-repair on every return
                 TravelService.refresh(in: context)
+                openSharedMessage()
                 moveMissedTasks()
                 askAboutCurrentTask()
             } else if phase == .background {
@@ -167,14 +192,24 @@ struct RootView: View {
         }
     }
 
+    /// A sheet is already on screen. iOS drops a second one, so everything that asks by itself waits for this.
+    private var isBusy: Bool {
+        router.request != nil || appState.checkInTaskID != nil || appState.reviewDayKey != nil || appState.showCommands
+            || appState.overload != nil || appState.sharedMessage != nil || appState.openReply != nil
+    }
+
+    /// Opens the oldest message you shared, one at a time.
+    private func openSharedMessage() {
+        guard onboarded, scenePhase == .active, !isBusy else { return }
+        appState.sharedMessage = SharedInbox.all().first
+    }
+
     /// Asks "Did you start …?" as soon as a task is past its grace period and not started.
     /// "Not yet" snoozes it for 10 minutes, then it asks again.
     private func askAboutCurrentTask() {
         let on = UserDefaults.standard.object(forKey: "checkInsOn") as? Bool ?? true
-        // iOS drops a sheet asked for while another is showing, and the check-in would then be stuck
-        // "open" without ever appearing. So only ask when nothing else is on screen.
-        guard on, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
-              appState.reviewDayKey == nil, !appState.showCommands, appState.overload == nil else { return }
+        // A check-in asked for while another sheet is showing would be stuck "open" without ever appearing.
+        guard on, onboarded, scenePhase == .active, !isBusy else { return }
         if let missed = CheckInService.missedTasks(in: context).first {
             appState.checkInSkipsQuestion = false
             appState.checkInListensAtOnce = false
@@ -186,7 +221,8 @@ struct RootView: View {
     /// report a miss. You see an Undo banner. A task that's on right now is left for the nudge card.
     private func moveMissedTasks() {
         let autoMove = UserDefaults.standard.object(forKey: NotificationScheduler.autoMoveKey) as? Bool ?? true
-        guard autoMove, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil else { return }
+        guard autoMove, onboarded, scenePhase == .active, router.request == nil, appState.checkInTaskID == nil,
+              appState.sharedMessage == nil else { return }
         withAnimation(.snappy) {
             _ = CheckInService.replan(dayKey: DayKey.key(for: .now), in: context, automatic: true)
         }
@@ -201,6 +237,7 @@ struct RootView: View {
             HubSync.sync(in: context)   // push edits made in Tradeoff
             TravelService.refresh(in: context)   // drive times for tasks with a place
             NotificationScheduler.reschedule(in: context)
+            ReplyService.warnAboutReplies(in: context)
             OverloadService.check(in: context, canAsk: canAskOverload)
         }
     }
@@ -208,7 +245,7 @@ struct RootView: View {
     /// Only when nothing else is on screen: no editor, check-in, review or command sheet.
     private var canAskOverload: Bool {
         onboarded && scenePhase == .active && router.request == nil && appState.checkInTaskID == nil
-            && appState.reviewDayKey == nil && !appState.showCommands
+            && appState.reviewDayKey == nil && !appState.showCommands && appState.sharedMessage == nil && appState.openReply == nil
     }
 
     @ViewBuilder
@@ -230,6 +267,11 @@ struct RootView: View {
             TaskEditorSheet(draft: item.draft, date: DayKey.date(from: item.dayKey) ?? selectedDate, isNew: false,
                             isRoutineTask: item.routineID != nil,
                             activityLog: item.activityLog, postponeCount: item.postponeCount,
+                            hasPeople: item.hasAttendees,
+                            onStartDrive: item.place == nil ? nil : {
+                                TravelService.startDrive(to: item)
+                                try? context.save()
+                            },
                             onSave: { newDraft, newDate in
                                 item.apply(newDraft)
                                 item.dayKey = DayKey.key(for: newDate)

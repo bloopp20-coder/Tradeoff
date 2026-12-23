@@ -106,7 +106,7 @@ enum CheckInService {
 
     /// "Start now": marks the task started (from the card or straight from the notification).
     static func start(_ item: TaskItem, in context: ModelContext) {
-        TravelService.arrived(item)
+        DriveTracker.shared.taskStarted(item)
         guard let outcome = try? preview(item, answer: .doingIt, in: context) else { return }
         apply(outcome, decisions: [:], dayKey: item.dayKey, in: context)
         AppState.shared.snoozedUntil[item.id] = nil
