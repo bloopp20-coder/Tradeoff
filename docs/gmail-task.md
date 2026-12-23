@@ -27,6 +27,9 @@ used in the last 2 minutes, and writes `on: mac <time>` in the event, so the iPh
 the card goes away and the event says `on: iphone`, which ends the wait. iOS never tells an app that the iPhone is in use, only that
 Tradeoff itself is open; then it takes the question over.
 
+**What limits the speed on the Mac:** macOS fetches Google calendars about every 5 minutes, however often the app asks (measured
+23 Dec 2026). Being faster means the Mac app asking the script directly, which needs a web address for the script.
+
 **What limits the speed on the iPhone:** with Tradeoff closed, iOS decides when it runs in the background and when it fetches Google
 calendars (15 minutes at best). Instant delivery to a closed app needs push notifications, which need the paid Apple Developer
 Program and something that sends the push. Without that, a Shortcuts automation can run "Sync Tradeoff", e.g. when Gmail is opened.

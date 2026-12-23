@@ -44,8 +44,9 @@ final class InviteStore {
             NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: events, queue: .main) { _ in
                 MainActor.assumeIsolated { InviteStore.shared.read() }
             }
-            // Asks macOS to fetch from Google. It decides how often that really happens.
-            timers = [.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+            // Asks macOS to fetch from Google. macOS really does it about every 5 minutes (seen in its log, 23 Dec 2026),
+            // however often it's asked, or right after a change made on this Mac.
+            timers = [.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
                 MainActor.assumeIsolated { InviteStore.shared.check() }
             }, .scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
                 MainActor.assumeIsolated { InviteStore.shared.followYou() }
