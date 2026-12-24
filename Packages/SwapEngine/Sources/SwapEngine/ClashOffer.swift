@@ -20,9 +20,12 @@ public struct ClashOffer: Codable, Hashable, Sendable {
     public let length: Minute
     public let language: MessageEvent.Language
     public let zoneID: String
+    /// The reply opens in WhatsApp for you to send, instead of being emailed. Optional so older notifications still open.
+    public var inWhatsApp: Bool?
 
     /// - Parameter acceptText: the yes the mail script wrote. The reply is in the same language.
-    public init(windows: [ReplyTimes.Window], length: Minute, acceptText: String?, zoneID: String) {
+    public init(windows: [ReplyTimes.Window], length: Minute, acceptText: String?, zoneID: String, inWhatsApp: Bool = false) {
+        self.inWhatsApp = inWhatsApp
         self.windows = windows
         self.length = length
         self.zoneID = zoneID
@@ -32,9 +35,14 @@ public struct ClashOffer: Codable, Hashable, Sendable {
 
     public var kept: [(key: String, start: Minute)] { times.filter(\.isOn).map { ($0.key, $0.start) } }
     public var isReady: Bool { times.allSatisfy(\.isOn) }
-    public var buttonTitle: String { !isReady ? "Show other times" : times.isEmpty ? "Ask for another time" : "Send" }
-    /// Exactly what is emailed when you send.
-    public var message: String { ReplyWriter.text(.booked, times: kept, language: language, zoneID: zoneID) }
+    public var buttonTitle: String {
+        !isReady ? "Show other times" : inWhatsApp == true ? "Open WhatsApp" : times.isEmpty ? "Ask for another time" : "Send"
+    }
+    /// Exactly what is emailed when you send, or filled in for you in WhatsApp.
+    public var message: String { message(for: kept) }
+    public func message(for times: [(key: String, start: Minute)]) -> String {
+        ReplyWriter.text(.booked, times: times, language: language, zoneID: zoneID)
+    }
 
     /// The Send button. True means send `kept`; false means times were swapped and need another look.
     public mutating func press() -> Bool {

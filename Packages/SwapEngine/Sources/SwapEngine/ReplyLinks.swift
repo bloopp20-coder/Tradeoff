@@ -37,6 +37,11 @@ public enum ReplyLinks {
 
     public static func whatsApp(phone: String, text: String) -> URL? { link("https://wa.me/\(phone)", [("text", text)]) }
 
+    /// No number: WhatsApp opens with the text and you choose the chat.
+    public static func whatsApp(text: String) -> URL? { link("https://wa.me/", [("text", text)]) }
+    /// The same in the Mac app, without a browser in between.
+    public static func whatsAppOnMac(text: String) -> URL? { link("whatsapp://send", [("text", text)]) }
+
     public static func teams(email: String, text: String) -> URL? {
         link("https://teams.microsoft.com/l/chat/0/0", [("users", email), ("message", text)])
     }

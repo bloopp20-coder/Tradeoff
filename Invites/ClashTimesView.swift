@@ -14,7 +14,7 @@ struct ClashTimes: View {
             Text(offer.times.isEmpty ? "Nothing else is free in the next 7 days." : "No other free times in the next 7 days.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        Text(offer.isReady ? "Send emails: “\(offer.message)”"
+        Text(offer.isReady ? "\(offer.inWhatsApp == true ? "Reply" : "Send emails"): “\(offer.message)”"
              : "The ones you turned off are swapped for other free times. You see those before anything is sent.")
             .font(.footnote).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

@@ -99,7 +99,7 @@ enum NotificationScheduler {
     static func invite(_ review: SyncReview, offer: ClashOffer?, at: Date? = nil) {
         guard let key = review.eventKey else { return }
         let content = UNMutableNotificationContent()
-        let address = review.replyTo ?? "an email"
+        let address = review.replyTo ?? (review.whatsApp == true ? "WhatsApp" : "an email")
         let name = address.prefix { $0 != "<" }.trimmingCharacters(in: .whitespaces)
         let sender = name.isEmpty ? address : name
         let start = review.start.map(when) ?? ""
@@ -123,6 +123,18 @@ enum NotificationScheduler {
         if let offer { content.userInfo[ClashNotice.offerInfo] = try? JSONEncoder().encode(offer) }
         center.add(UNNotificationRequest(identifier: "invite-\(key)", content: content,
                                          trigger: at.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0.timeIntervalSinceNow), repeats: false) }))
+    }
+
+    nonisolated static let replyInfo = "replyID"
+
+    /// You answered from the notification. An app in the background can't open another one, so one tap on this does.
+    static func replyReady(_ reply: PendingReply) {
+        let content = UNMutableNotificationContent()
+        content.title = "Send your reply to \(reply.name)"
+        content.body = "“\(reply.text)” Tap to open WhatsApp with it."
+        content.sound = .default
+        content.userInfo = [replyInfo: reply.id.uuidString]
+        center.add(UNNotificationRequest(identifier: "reply-\(reply.id.uuidString)", content: content, trigger: nil))
     }
 
     static func clearInvite(_ review: SyncReview) {

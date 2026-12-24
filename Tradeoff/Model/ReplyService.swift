@@ -187,3 +187,30 @@ enum ReplyService {
         }
     }
 }
+
+// MARK: - WhatsApp
+
+extension ReplyService {
+    /// You answered an invite that came from WhatsApp: WhatsApp opens with the reply, and you send it. From a
+    /// notification Tradeoff is in the background and can't open another app, so that asks for one tap.
+    static func replyInWhatsApp(to review: SyncReview, text: String, offers: [PendingReply.Offer] = []) {
+        guard review.whatsApp == true else { return }
+        let outbox = ReplyOutbox.shared
+        let contact = outbox.contact(named: review.replyTo)
+        let reply = PendingReply(app: .whatsapp, contactID: contact?.id, name: contact?.name ?? review.replyTo ?? "WhatsApp chat",
+                                 text: text, offers: offers, about: review.title)
+        outbox.add(reply)
+        if UIApplication.shared.applicationState == .active { openWhatsApp(reply.id) } else { NotificationScheduler.replyReady(reply) }
+    }
+
+    /// The person's own chat when you've picked them before; otherwise WhatsApp asks which chat.
+    static func openWhatsApp(_ id: UUID) {
+        let outbox = ReplyOutbox.shared
+        guard let reply = outbox.reply(id), reply.state != .sent else { return }
+        let phone = outbox.contact(reply.contactID)?.phone.flatMap { PhoneNumber.international($0) }
+        guard let url = phone.flatMap({ ReplyLinks.whatsApp(phone: $0, text: reply.text) }) ?? ReplyLinks.whatsApp(text: reply.text) else { return }
+        UIApplication.shared.open(url) { opened in
+            if opened { Task { @MainActor in ReplyOutbox.shared.update(id) { $0.state = .opened } } }
+        }
+    }
+}

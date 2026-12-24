@@ -122,7 +122,8 @@ struct InviteCard: View {
                 }
             } else {
                 if let yes = invite.acceptText, let no = invite.declineText {
-                    Text("Accept emails: “\(yes)”\nDecline emails: “\(no)”").font(.footnote).foregroundStyle(.secondary)
+                    Text(invite.isWhatsApp ? "Your answer opens WhatsApp with the reply. You choose the chat and send it.\nAccept: “\(yes)”\nDecline: “\(no)”"
+                         : "Accept emails: “\(yes)”\nDecline emails: “\(no)”").font(.footnote).foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Accept") { answer(.accept) }.buttonStyle(.borderedProminent)

@@ -265,7 +265,8 @@ function sendAnswers(props, all) {
       if (event.getStartTime().getTime() !== start.getTime()) event.setTime(start, new Date(start.getTime() + length));
     }
     props.deleteProperty(key);   // before sending, so it can never go out twice
-    GmailApp.getMessageById(invite.message).reply(offered ? replyText('booked', offered, invite.language)
+    // WhatsApp: you send that reply yourself, from the chat Tradeoff opens.
+    if (invite.app !== 'whatsapp') GmailApp.getMessageById(invite.message).reply(offered ? replyText('booked', offered, invite.language)
       : replyText(answer === 'decline' ? 'decline' : invite.yes || 'accept', [picked || { key: invite.key, start: invite.start }], invite.language));
     if (answer !== 'accept' && !picked) event.deleteEvent();   // this script made it, and you can't make that time
   });
@@ -648,7 +649,10 @@ var MAC_KEY = '';
 function doPost(e) {
   var asked = {};
   try { asked = JSON.parse(e.postData.contents) || {}; } catch (error) { return say({}); }
-  if (!MAC_KEY || typeof asked.key !== 'string' || fingerprint(asked.key) !== MAC_KEY) return say({});
+  if (typeof asked.key !== 'string') return say({});
+  var museKey = PropertiesService.getScriptProperties().getProperty('muse');
+  if (museKey && fingerprint(asked.key) === museKey) return fromMuse(asked);
+  if (!MAC_KEY || fingerprint(asked.key) !== MAC_KEY) return say({});
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return say({});
   try {
@@ -657,6 +661,57 @@ function doPost(e) {
     if (asked.id) fromMac(asked, all);
     check(props, all);
     return say({ invites: waitingInvites(props.getProperties()) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------- WhatsApp, through Muse
+
+/**
+ * Makes the key Muse uses, shows it once in the log, and keeps only its fingerprint. Run it again for a new key;
+ * the old one stops working. `forgetMuse` turns it off.
+ */
+function connectMuse() {
+  var key = Utilities.getUuid() + Utilities.getUuid();
+  PropertiesService.getScriptProperties().setProperty('muse', fingerprint(key));
+  console.log('Key for Muse (paste it only where Muse asks for a key): ' + key);
+}
+
+function forgetMuse() { PropertiesService.getScriptProperties().deleteProperty('muse'); }
+
+/**
+ * A WhatsApp message you forwarded to Muse: { key, text, from, sent }. This is all Muse's key can do: it adds a
+ * question, and hears only whether the time was clear. Never what is in your calendar, or what you answer.
+ */
+function fromMuse(asked) {
+  if (typeof asked.text !== 'string' || !asked.text.trim()) return say({ result: 'no text' });
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return say({ result: 'busy' });
+  try {
+    var props = PropertiesService.getScriptProperties(), all = props.getProperties(), now = new Date();
+    var from = oneLine(asked.from).slice(0, 80) || 'WhatsApp';
+    // "Tomorrow" counts from the day it was written, if Muse knows it.
+    var today = dayKey(now), sent = /^\d{4}-\d{2}-\d{2}$/.test(asked.sent || '') ? asked.sent : today;
+    if (sent > today || sent < addDays(today, -14)) sent = today;
+    var found = readMessage('', asked.text.slice(0, 4000), sent, from === 'WhatsApp' ? null : from);
+    if (!found.isClear || found.kind === 'cancel') return say({ result: 'no clear time' });
+    var start = dateAt(found.dayKey, found.minute);
+    if (start.getTime() <= now.getTime()) return say({ result: 'already past' });
+    var open = Object.keys(all).filter(function (k) { return k.indexOf('invite:') === 0; })
+      .map(function (k) { return JSON.parse(all[k]); }).filter(function (i) { return i.app === 'whatsapp'; });
+    var again = open.some(function (i) { return i.from === from && i.key === found.dayKey && i.start === found.minute; });
+    if (again) return say({ result: 'asked' });
+    if (open.length >= 20) return say({ result: 'too many waiting' });
+    var time = { key: found.dayKey, start: found.minute };
+    var event = tradeoffCalendar().createEvent(found.title, start, new Date(start.getTime() + found.duration * 60000), { description:
+      found.quote + '\n\n' + [MARKER, 'v: 1', 'source: whatsapp', 'from: ' + from, 'importance-hint: ' + found.hint,
+        'added-by: tradeoff-muse', 'added-at: ' + now.toISOString(), 'pending: accept',
+        'accept-text: ' + replyText('accept', [time], found.language), 'decline-text: ' + replyText('decline', [], found.language)].join('\n') });
+    event.removeAllReminders();
+    props.setProperty('invite:' + event.getId(), JSON.stringify({ app: 'whatsapp', from: from, key: time.key, start: time.start,
+      language: found.language, until: start.getTime() + found.duration * 60000 }));
+    return say({ result: 'asked' });
   } finally {
     lock.releaseLock();
   }

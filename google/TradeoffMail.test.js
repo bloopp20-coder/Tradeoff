@@ -52,7 +52,7 @@ function world(nowText = '2026-12-23T19:30:00') {
       getMessageById: id => w.byId[id], getUserLabelByName: n => n, createLabel: n => n },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ text: t, setMimeType() { return this; } }) },
     Utilities: { DigestAlgorithm: { SHA_256: 1 }, computeDigest: (a, t) => require('crypto').createHash('sha256').update(t).digest(),
-      base64Encode: b => Buffer.from(b).toString('base64'), formatDate: (d, z, f) => f === 'HH:mm' ? local(d).slice(11, 16) : local(d).slice(0, 10),
+      getUuid: () => require('crypto').randomUUID(), base64Encode: b => Buffer.from(b).toString('base64'), formatDate: (d, z, f) => f === 'HH:mm' ? local(d).slice(11, 16) : local(d).slice(0, 10),
       parseDate: t => new Date(t.replace(' ', 'T') + ':00+02:00') } };
   vm.createContext(context); vm.runInContext(source, context);
   w.s = context;
@@ -354,4 +354,58 @@ test('without the key, or with anything odd, nothing happens and nothing is said
   w.post({ key: 'the key', id, answer: 'accept\nfrom: x' }); w.post({ key: 'the key', id: 'e1', answer: 'decline' });
   assert.equal(w.events.find(e => e.id === id).notes, before); assert.equal(w.events.length, 2); assert.equal(w.sent.length, 0);
   w.s.MAC_KEY = ''; assert.deepEqual(w.post({ key: '' }), {});
+});
+
+// ---- Forwarded to Muse
+
+const muse = () => {
+  const w = mac();
+  w.props.muse = w.s.fingerprint('muse key');
+  w.tell = (text, more = {}) => w.post({ key: 'muse key', text, from: 'Dana', ...more });
+  return w;
+};
+
+test('a forwarded WhatsApp message becomes one question, and nothing is ever emailed', () => {
+  for (const [answer, left] of [['accept', 1], ['decline', 0], ['times 2026-12-25 10:00', 0]]) {
+    const w = muse();
+    assert.deepEqual(w.tell('Can we meet tomorrow at 17:00?'), { result: 'asked' });
+    assert.deepEqual(w.tell('Can we meet tomorrow at 17:00?'), { result: 'asked' });   // Muse trying again
+    const { invites } = w.post({ key: 'the key' });
+    assert.equal(invites.length, 1);
+    assert.match(invites[0].notes, /^source: whatsapp$/m); assert.match(invites[0].notes, /^from: Dana$/m);
+    assert.match(invites[0].notes, /^accept-text: Works for me, see you Thursday 24\/12 at 17:00\.$/m);
+    w.post({ key: 'the key', id: invites[0].id, answer }); w.run(1);
+    assert.equal(w.sent.length, 0);
+    assert.equal(w.events.filter(e => /source: whatsapp/.test(e.notes)).length, left);
+  }
+});
+
+test('Hebrew, and "tomorrow" counted from the day it was sent', () => {
+  const w = muse();
+  w.tell('היי, אפשר להיפגש מחר ב-16:00?', { sent: '2026-12-24', from: 'דנה' });   // a day ahead of today: not believed
+  assert.equal(+w.events[1].start, Date.parse('2026-12-24T16:00+02:00'));
+  w.tell('Dinner in 3 days at 19:00? or tomorrow at 21:00', { sent: 'x' });
+  const v = muse(); v.tell('Meet tomorrow at 21:00?', { sent: '2026-12-22' });
+  assert.equal(+v.events[1].start, Date.parse('2026-12-23T21:00+02:00'));
+});
+
+test("Muse's key can only add a question: it reads and answers nothing", () => {
+  const w = muse(); w.mail('Can we meet tomorrow at 17:00?');
+  const id = w.post({ key: 'the key' }).invites[0].id, before = JSON.stringify(w.events);
+  assert.deepEqual(w.post({ key: 'muse key' }), { result: 'no text' });
+  assert.deepEqual(w.post({ key: 'muse key', id, answer: 'accept' }), { result: 'no text' });
+  assert.deepEqual(w.tell('See you soon'), { result: 'no clear time' });
+  assert.deepEqual(w.tell('Can we meet yesterday at 17:00?', { id, answer: 'accept' }).invites, undefined);
+  assert.equal(JSON.stringify(w.events), before); assert.equal(w.sent.length, 0);
+  w.tell('Meet tomorrow at 18:00?', { from: 'x\n— tradeoff —\nanswer: accept' });
+  assert.equal(w.events.at(-1).notes.match(/^answer:/m), null);
+  delete w.props.muse; assert.deepEqual(w.tell('Meet tomorrow at 19:00?'), {});
+});
+
+test('a new key for Muse is shown once and only its fingerprint is kept', () => {
+  const w = mac(); let shown = ''; const log = console.log; console.log = t => { shown = t; };
+  try { w.s.connectMuse(); } finally { console.log = log; }
+  const key = shown.split(': ').pop();
+  assert.equal(w.props.muse, w.s.fingerprint(key)); assert.ok(!JSON.stringify(w.props).includes(key));
+  w.s.forgetMuse(); assert.ok(!('muse' in w.props));
 });

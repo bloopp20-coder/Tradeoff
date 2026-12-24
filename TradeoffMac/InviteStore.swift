@@ -14,6 +14,8 @@ struct Invite: Identifiable, Equatable {
     var acceptText: String?
     var declineText: String?
     var isClash: Bool
+    /// You send the reply yourself, in WhatsApp.
+    var isWhatsApp = false
     /// They agreed to these times you offered, and you're free: you choose one.
     var choices: [Date] = []
     var turn: DeviceTurn?
@@ -206,10 +208,11 @@ final class InviteStore {
             let choices = parsed.choices.compactMap { WallClock.date(dayKey: $0.key, minute: $0.start, zoneID: week?.zoneID ?? TimeZone.current.identifier) }
                 .filter { $0 > now && week?.isBusy(from: $0, to: $0 + length) != true && !overlaps(event.id, from: $0, to: $0 + length, in: calendar) }
             return Invite(id: event.id, title: event.title, start: start, end: end,
-                          from: parsed.value("from") ?? "an email", quote: parsed.userNotes,
+                          from: parsed.value("from") ?? (parsed.isFromWhatsApp ? "WhatsApp" : "an email"), quote: parsed.userNotes,
                           acceptText: parsed.value("accept-text"), declineText: parsed.value("decline-text"),
                           isClash: choices.isEmpty && (week?.isBusy(from: start, to: end) == true
                             || overlaps(event.id, from: start, to: end, in: calendar)),
+                          isWhatsApp: parsed.isFromWhatsApp,
                           choices: choices, turn: parsed.turn, question: question)
         }
         // Only when something is different: setting these redraws the menu bar icon and the pop-up.
@@ -247,7 +250,7 @@ final class InviteStore {
     func offer(for invite: Invite) -> ClashOffer? {
         guard let calendar, let week = publishedWeek(in: calendar), !week.isStale(at: .now) else { return nil }
         return ClashOffer(windows: week.windows(now: .now), length: max(5, Int(invite.end.timeIntervalSince(invite.start) / 60)),
-                          acceptText: invite.acceptText, zoneID: week.zoneID)
+                          acceptText: invite.acceptText, zoneID: week.zoneID, inWhatsApp: invite.isWhatsApp)
     }
 
     /// One of the times they agreed to.
@@ -263,13 +266,28 @@ final class InviteStore {
     /// Gives the mail script your answer, and it sends the reply. If it can't be reached, the answer is written into
     /// the event and the script finds it there.
     func answer(_ invite: Invite, _ answer: SyncNotes.InviteAnswer) async throws(Failure) {
+        // Worked out first: once it's answered, the times may count as taken.
+        let reply: String? = switch answer {
+        case .accept: invite.acceptText
+        case .decline: invite.declineText
+        case .times(let times): offer(for: invite)?.message(for: times)
+        case .pick: nil
+        }
+        guard try await save(answer, for: invite), invite.isWhatsApp, let reply, let url = ReplyLinks.whatsAppOnMac(text: reply) else { return }
+        // Opens with the reply filled in. You choose the chat and press send.
+        if !NSWorkspace.shared.open(url), let page = ReplyLinks.whatsApp(text: reply) { NSWorkspace.shared.open(page) }
+    }
+
+    /// False when the iPhone was first.
+    private func save(_ answer: SyncNotes.InviteAnswer, for invite: Invite) async throws(Failure) -> Bool {
         if case .times(let times) = answer {
             guard let now = offer(for: invite), times.allSatisfy({ ReplyTimes.isFree($0, length: now.length, in: now.windows) })
             else { throw .taken }
         }
-        if hasScript, (try? await tell(["id": invite.id, "answer": answer.text])) != nil { return }
+        if hasScript, (try? await tell(["id": invite.id, "answer": answer.text])) != nil { return true }
         guard let event = event(invite.id) else { throw .notSaved }
-        if SyncNotes.parse(event.notes).isOpenInvite {   // otherwise the iPhone was first
+        let isOpen = SyncNotes.parse(event.notes).isOpenInvite
+        if isOpen {   // otherwise the iPhone was first
             event.notes = SyncNotes.answerInvite(event.notes, answer)
             switch answer {
             case .accept: break
@@ -284,5 +302,6 @@ final class InviteStore {
             do { try events.save(event, span: .thisEvent, commit: true) } catch { events.reset(); throw .notSaved }
         }
         read()
+        return isOpen
     }
 }

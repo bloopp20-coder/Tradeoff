@@ -75,7 +75,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let taskID = (content.userInfo["taskID"] as? String).flatMap(UUID.init)
         let action = response.actionIdentifier
         let eventKey = content.userInfo[NotificationScheduler.eventKeyInfo] as? String
+        let replyID = (content.userInfo[NotificationScheduler.replyInfo] as? String).flatMap(UUID.init)
         Task { @MainActor in
+            if let replyID {
+                if action == UNNotificationDefaultActionIdentifier { ReplyService.openWhatsApp(replyID) }
+                completionHandler()
+                return
+            }
             if let eventKey {
                 AppDelegate.handleInvite(eventKey, action: action)
                 completionHandler()

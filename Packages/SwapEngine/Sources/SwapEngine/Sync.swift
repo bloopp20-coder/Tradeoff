@@ -47,6 +47,9 @@ public enum SyncNotes {
             value("answer") == nil && pending.contains { $0.lowercased().hasPrefix("accept") }
         }
 
+        /// It came from WhatsApp, so Tradeoff opens WhatsApp with the reply and you send it. Emails are answered by the mail script.
+        public var isFromWhatsApp: Bool { value("source")?.lowercased() == "whatsapp" }
+
         /// They agreed to more than one of the times you offered: you choose which.
         public var choices: [(key: String, start: Minute)] {
             (value("choices") ?? "").split(separator: ";").compactMap { item in

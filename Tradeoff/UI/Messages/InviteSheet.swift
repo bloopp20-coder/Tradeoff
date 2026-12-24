@@ -37,7 +37,7 @@ struct InviteSheet: View {
                     Button("Decline", systemImage: "xmark", role: .destructive) { answer(.no) }
                 }
             }
-            .navigationTitle("Email invite")
+            .navigationTitle(review.whatsApp == true ? "WhatsApp invite" : "Email invite")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
         }
@@ -52,7 +52,8 @@ struct InviteSheet: View {
             } header: {
                 Text("Do these times work for you?")
             } footer: {
-                Text(changed ? "One of those times was just taken, so nothing was sent. These are free now."
+                Text(review.whatsApp == true && !changed ? "Free in your Tradeoff day. Turn off any that don't work for you. WhatsApp then opens with the reply, and you send it."
+                     : changed ? "One of those times was just taken, so nothing was sent. These are free now."
                      : "Free in your Tradeoff day. Turn off any that don't work for you.")
             }
         }
@@ -94,7 +95,13 @@ struct InviteDetails: View {
             Label("Overlaps \(title)", systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
         }
         if let yes = review.replyText, let no = review.declineText {
-            Text("\(review.choices == nil ? "Accept" : "A yes") emails: “\(yes)”\(review.choices == nil ? "" : " (with the time you choose)")\nDecline emails: “\(no)”").font(.footnote).foregroundStyle(.secondary)
+            if review.whatsApp == true {
+                Text("Your answer opens WhatsApp with the reply. You choose the chat and send it.\nAccept: “\(yes)”\nDecline: “\(no)”")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("\(review.choices == nil ? "Accept" : "A yes") emails: “\(yes)”\(review.choices == nil ? "" : " (with the time you choose)")\nDecline emails: “\(no)”")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -207,3 +207,24 @@ Phase 7 (conflicts and reply drafts):
    to the sender only, offering 3 free times on 2+ days, not naming the existing event. Tradeoff shows
    "A reply about … is waiting in Gmail" with the recipient, text and times.
 7. Put something in Tradeoff at one of the offered times → Tradeoff warns that the time is taken.
+
+## WhatsApp, through Muse (built 24 Dec 2026, not connected yet)
+
+You forward a WhatsApp invite to Muse, Muse passes its text to the mail script, and Tradeoff asks you like it does for
+an email. Your answer opens WhatsApp with the reply filled in; you choose the chat and press send.
+
+- Muse gets its own key. All it can do is add a question. It is told only `asked`, `no clear time`, `already past`,
+  `no text`, `busy` or `too many waiting`: never what is in the calendar, or your answer.
+- Nothing is emailed for these. Every message, later replies included, has to be forwarded by you.
+- The forwarded text passes through Meta and through the script in your own Google account.
+
+Connecting it (your steps):
+
+1. Apps Script: paste the new `TradeoffMail.gs`, save, then Deploy › Manage deployments › Edit › New version › Deploy.
+2. Choose the function `connectMuse` and press Run. The key is in the log, once. Run it again for a new key.
+   `forgetMuse` turns it off.
+3. Tell Muse: "Create a custom connector called Tradeoff. When I forward you an invite, send a POST request with a JSON
+   body to <web app address>: `key` (keep it as a secret), `text` (the message, word for word), `from` (who wrote it),
+   `sent` (the day it was sent, YYYY-MM-DD). Follow redirects. Tell me the `result`." Paste the key only where it asks for a secret.
+
+Not known until it's tried: whether Muse offers custom connectors in Israel, and whether it follows Google's redirect.

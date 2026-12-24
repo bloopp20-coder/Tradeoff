@@ -52,6 +52,8 @@ struct SyncReview: Codable, Hashable, Identifiable {
     var clash: Bool?
     /// For an invite: they agreed to these times you offered, and you're free. You choose one.
     var choices: [Date]?
+    /// For an invite: it came from WhatsApp, so you send the reply there yourself.
+    var whatsApp: Bool?
     var id: String { "\(kind.rawValue)|\(taskID?.uuidString ?? "")|\(eventKey ?? "")" }
 
     var question: String {
@@ -429,7 +431,9 @@ enum HubSync {
             UserDefaults.standard.set(done, forKey: doneDraftsKey)
         case (.invite, _):
             // Your answer travels in the event: iOS syncs it to Google, and the mail script there sends the reply.
-            if let event { answerInvite(event, answer == .yes ? .accept : .decline) }
+            if let event, answerInvite(event, answer == .yes ? .accept : .decline), let text = answer == .yes ? review.replyText : review.declineText {
+                ReplyService.replyInWhatsApp(to: review, text: text)
+            }
             NotificationScheduler.clearInvite(review)
         case (.conflictAsk, .yes):
             if let event { clearPending(review.detail ?? "", on: event); try? store.save(event, span: .thisEvent, commit: false) }
@@ -515,14 +519,15 @@ enum HubSync {
         sync(in: context)
     }
 
-    private static func answerInvite(_ event: EKEvent, _ answer: SyncNotes.InviteAnswer) {
-        guard SyncNotes.parse(event.notes).isOpenInvite else { return }   // already answered on the Mac: the first answer counts
+    @discardableResult
+    private static func answerInvite(_ event: EKEvent, _ answer: SyncNotes.InviteAnswer) -> Bool {
+        guard SyncNotes.parse(event.notes).isOpenInvite else { return false }   // already answered on the Mac: the first answer counts
         event.notes = SyncNotes.answerInvite(event.notes, answer)
         switch answer {
         case .accept, .pick: break
         case .decline, .times: event.title = "Declined: \(event.title ?? "")"
         }
-        try? store.save(event, span: .thisEvent, commit: false)
+        return (try? store.save(event, span: .thisEvent, commit: false)) != nil
     }
 
     /// "I'm booked then, how about …": sends only the times you approved. They're checked once more first:
@@ -532,7 +537,10 @@ enum HubSync {
         guard times.allSatisfy({ ReplyTimes.isFree($0, length: now.length, in: now.windows) }) else { return false }
         reviews.removeAll { $0 == review }
         if let key = review.eventKey, let calendar = linkedCalendar, let event = lookUp(key, in: calendar) {
-            answerInvite(event, .times(times))
+            if answerInvite(event, .times(times)) {
+                let offers = times.map { PendingReply.Offer(key: $0.key, start: $0.start) }
+                ReplyService.replyInWhatsApp(to: review, text: now.message(for: times), offers: offers)
+            }
             try? store.commit()
         }
         NotificationScheduler.clearInvite(review)
@@ -554,6 +562,7 @@ enum HubSync {
             one.end = start + length
             return start > .now && clashes(with: one, in: context).isEmpty
         }
+        if parsed.isFromWhatsApp { review.whatsApp = true }
         if !free.isEmpty { review.choices = free }
         review.clash = free.isEmpty && !clashes(with: review, in: context).isEmpty
         return review
@@ -574,7 +583,7 @@ enum HubSync {
     static func clashOffer(for review: SyncReview, in context: ModelContext) -> ClashOffer {
         let length = review.start.flatMap { start in review.end.map { max(5, Int($0.timeIntervalSince(start) / 60)) } } ?? 60
         return ClashOffer(windows: ReplyService.freeWindows(in: context, meetingLength: length), length: length,
-                          acceptText: review.replyText, zoneID: AppClock.zoneID)
+                          acceptText: review.replyText, zoneID: AppClock.zoneID, inWhatsApp: review.whatsApp == true)
     }
 
     /// Asks iOS to fetch from Google now. It decides whether it's time; new events then arrive by themselves.
@@ -924,6 +933,12 @@ extension HubSync {
               notes: "Want to get coffee tomorrow at 11:30?\n\n" + block("sample-e", "social", [
                 "pending: accept", "accept-text: Works for me, see you tomorrow at 11:30.",
                 "decline-text: Thanks for asking, but I can't make it."]))
+        // Forwarded from WhatsApp through Muse: one you're free for, one that clashes with Project sync.
+        for (title, name, hour) in [("Dinner with Noa", "Noa", 20.0), ("Meeting with Amit", "Amit", 11.0)] {
+            event(title, start: tomorrow.addingTimeInterval(hour * 3600), minutes: 60, notes: "Are you free tomorrow at \(Int(hour)):00?\n\n"
+                + ["— tradeoff —", "v: 1", "source: whatsapp", "from: \(name)", "added-by: tradeoff-muse", "pending: accept",
+                   "accept-text: Works for me, see you tomorrow at \(Int(hour)):00.", "decline-text: Thanks for asking, but I can't make it."].joined(separator: "\n"))
+        }
         // They agreed to three of your times: you choose one.
         let agreed = [2, 3, 4].compactMap { cal.date(byAdding: .day, value: $0, to: tomorrow)?.addingTimeInterval(9 * 3600) }
         event("Lunch with Yoni", start: agreed[0], minutes: 60,

@@ -392,3 +392,32 @@ struct InviteTests {
         #expect(PublishedWeek(notes: "not json") == nil)
     }
 }
+
+@Suite struct WhatsAppInvites {
+    @Test func onlyWhatsAppQuestionsAreAnsweredByHand() {
+        let notes = "“Coffee?”\n\n— tradeoff —\nv: 1\nsource: whatsapp\nfrom: Dana\npending: accept"
+        #expect(SyncNotes.parse(notes).isFromWhatsApp && SyncNotes.parse(notes).isOpenInvite)
+        #expect(!SyncNotes.parse(notes.replacingOccurrences(of: "whatsapp", with: "gmail")).isFromWhatsApp)
+        // Words in the message itself don't count.
+        #expect(!SyncNotes.parse("source: whatsapp\n\n— tradeoff —\nsource: gmail").isFromWhatsApp)
+    }
+
+    @Test func linksCarryTheWholeReply() {
+        #expect(ReplyLinks.whatsApp(text: "Yes & see you at 17:00?")?.absoluteString == "https://wa.me/?text=Yes%20%26%20see%20you%20at%2017%3A00%3F")
+        #expect(ReplyLinks.whatsAppOnMac(text: "מעולה")?.absoluteString.hasPrefix("whatsapp://send?text=%D7%9E") == true)
+    }
+
+    @Test func theButtonSaysWhereTheReplyGoes() throws {
+        let windows = [ReplyTimes.Window(key: "2026-12-25", start: 540, end: 720), .init(key: "2026-12-26", start: 540, end: 720)]
+        var offer = ClashOffer(windows: windows, length: 60, acceptText: "Works for me", zoneID: "Asia/Jerusalem", inWhatsApp: true)
+        #expect(offer.buttonTitle == "Open WhatsApp")
+        offer.times[0].isOn = false
+        #expect(offer.buttonTitle == "Show other times")
+        let email = ClashOffer(windows: windows, length: 60, acceptText: "Works for me", zoneID: "Asia/Jerusalem")
+        #expect(email.buttonTitle == "Send")
+        // A notification from before this existed still opens.
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(email)) as? [String: Any])
+        old["inWhatsApp"] = nil
+        #expect(try JSONDecoder().decode(ClashOffer.self, from: JSONSerialization.data(withJSONObject: old)).buttonTitle == "Send")
+    }
+}
