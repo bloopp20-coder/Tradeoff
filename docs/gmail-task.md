@@ -223,8 +223,12 @@ Connecting it (your steps):
 1. Apps Script: paste the new `TradeoffMail.gs`, save, then Deploy › Manage deployments › Edit › New version › Deploy.
 2. Choose the function `connectMuse` and press Run. The key is in the log, once. Run it again for a new key.
    `forgetMuse` turns it off.
-3. Tell Muse: "Create a custom connector called Tradeoff. When I forward you an invite, send a POST request with a JSON
-   body to <web app address>: `key` (keep it as a secret), `text` (the message, word for word), `from` (who wrote it),
+3. Tell Muse: "Create a custom connector called Tradeoff, with the key as a secret query parameter named `key`. When I
+   forward you an invite, send a POST request with a JSON body to <web app address>: `text` (the message, word for word), `from` (who wrote it),
    `sent` (the day it was sent, YYYY-MM-DD). Follow redirects. Tell me the `result`." Paste the key only where it asks for a secret.
 
-Not known until it's tried: whether Muse offers custom connectors in Israel, and whether it follows Google's redirect.
+Muse can keep a key only for a header, the query or the path, and Apps Script can't read headers, so its key is in the
+query (`?key=`). The connection is still encrypted, but an address is more likely than a body to end up in a log at Meta
+or Google. That's why this key can only add a question. The Mac's key is accepted only in the body.
+
+Not known until it's tried: whether Muse follows Google's redirect.

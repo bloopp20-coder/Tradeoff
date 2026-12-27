@@ -649,9 +649,13 @@ var MAC_KEY = '';
 function doPost(e) {
   var asked = {};
   try { asked = JSON.parse(e.postData.contents) || {}; } catch (error) { return say({}); }
+  // Muse can only put its key in the address (?key=), and Google doesn't show a script the headers.
+  var inAddress = e.parameter && e.parameter.key;
+  if (inAddress) {
+    var museKey = PropertiesService.getScriptProperties().getProperty('muse');
+    return museKey && fingerprint(inAddress) === museKey ? fromMuse(asked) : say({});
+  }
   if (typeof asked.key !== 'string') return say({});
-  var museKey = PropertiesService.getScriptProperties().getProperty('muse');
-  if (museKey && fingerprint(asked.key) === museKey) return fromMuse(asked);
   if (!MAC_KEY || fingerprint(asked.key) !== MAC_KEY) return say({});
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return say({});
@@ -681,7 +685,7 @@ function connectMuse() {
 function forgetMuse() { PropertiesService.getScriptProperties().deleteProperty('muse'); }
 
 /**
- * A WhatsApp message you forwarded to Muse: { key, text, from, sent }. This is all Muse's key can do: it adds a
+ * A WhatsApp message you forwarded to Muse: { text, from, sent }. This is all Muse's key can do: it adds a
  * question, and hears only whether the time was clear. Never what is in your calendar, or what you answer.
  */
 function fromMuse(asked) {

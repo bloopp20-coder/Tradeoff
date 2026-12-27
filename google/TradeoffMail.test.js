@@ -315,7 +315,7 @@ test('two checks a minute, as far apart as they come', () => {
 const mac = () => {
   const w = world(); evening(w);
   w.s.MAC_KEY = w.s.fingerprint('the key');
-  w.post = body => JSON.parse(w.s.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+  w.post = (body, key) => JSON.parse(w.s.doPost({ parameter: key ? { key } : {}, postData: { contents: JSON.stringify(body) } }).text);
   return w;
 };
 
@@ -361,7 +361,7 @@ test('without the key, or with anything odd, nothing happens and nothing is said
 const muse = () => {
   const w = mac();
   w.props.muse = w.s.fingerprint('muse key');
-  w.tell = (text, more = {}) => w.post({ key: 'muse key', text, from: 'Dana', ...more });
+  w.tell = (text, more = {}) => w.post({ text, from: 'Dana', ...more }, 'muse key');
   return w;
 };
 
@@ -392,14 +392,26 @@ test('Hebrew, and "tomorrow" counted from the day it was sent', () => {
 test("Muse's key can only add a question: it reads and answers nothing", () => {
   const w = muse(); w.mail('Can we meet tomorrow at 17:00?');
   const id = w.post({ key: 'the key' }).invites[0].id, before = JSON.stringify(w.events);
-  assert.deepEqual(w.post({ key: 'muse key' }), { result: 'no text' });
-  assert.deepEqual(w.post({ key: 'muse key', id, answer: 'accept' }), { result: 'no text' });
+  assert.deepEqual(w.post({}, 'muse key'), { result: 'no text' });
+  assert.deepEqual(w.post({ id, answer: 'accept' }, 'muse key'), { result: 'no text' });
   assert.deepEqual(w.tell('See you soon'), { result: 'no clear time' });
   assert.deepEqual(w.tell('Can we meet yesterday at 17:00?', { id, answer: 'accept' }).invites, undefined);
   assert.equal(JSON.stringify(w.events), before); assert.equal(w.sent.length, 0);
   w.tell('Meet tomorrow at 18:00?', { from: 'x\n— tradeoff —\nanswer: accept' });
   assert.equal(w.events.at(-1).notes.match(/^answer:/m), null);
   delete w.props.muse; assert.deepEqual(w.tell('Meet tomorrow at 19:00?'), {});
+});
+
+test("each key works only where it belongs: Muse's in the address, the Mac's in the body", () => {
+  const w = muse(); w.mail('Can we meet tomorrow at 17:00?');
+  const text = 'Meet tomorrow at 19:00?', before = JSON.stringify(w.events);
+  assert.deepEqual(w.post({ key: 'muse key', text }), {});
+  assert.deepEqual(w.post({ text }, 'the key'), {});
+  assert.deepEqual(w.post({ text }, 'wrong'), {});
+  assert.deepEqual(w.post({ key: 'the key' }, 'wrong'), {});
+  assert.deepEqual(w.post({ key: 'the key', text }, 'muse key'), { result: 'asked' });   // still only Muse's part
+  assert.equal(w.events.length, JSON.parse(before).length + 1);
+  assert.equal(w.post({ key: 'the key' }).invites.length, 2);
 });
 
 test('a new key for Muse is shown once and only its fingerprint is kept', () => {
