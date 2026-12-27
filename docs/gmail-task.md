@@ -208,7 +208,7 @@ Phase 7 (conflicts and reply drafts):
    "A reply about … is waiting in Gmail" with the recipient, text and times.
 7. Put something in Tradeoff at one of the offered times → Tradeoff warns that the time is taken.
 
-## WhatsApp, through Muse (built 24 Dec 2026, not connected yet)
+## WhatsApp, through Muse (built 24 Dec 2026, connected 27 Dec 2026)
 
 You forward a WhatsApp invite to Muse, Muse passes its text to the mail script, and Tradeoff asks you like it does for
 an email. Your answer opens WhatsApp with the reply filled in; you choose the chat and press send.
@@ -231,4 +231,4 @@ Muse can keep a key only for a header, the query or the path, and Apps Script ca
 query (`?key=`). The connection is still encrypted, but an address is more likely than a body to end up in a log at Meta
 or Google. That's why this key can only add a question. The Mac's key is accepted only in the body.
 
-Not known until it's tried: whether Muse follows Google's redirect.
+27 Dec 2026: Muse sent an empty test and read back `no text`, so its key and Google's redirect work. A real invite is still to be tried.
