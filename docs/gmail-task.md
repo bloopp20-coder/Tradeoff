@@ -34,7 +34,9 @@ If the script can't be reached, everything goes through the calendar as before.
 
 For this the script is published as a web app (Noam agreed, 23 Dec 2026): it runs as Noam and its address is open to anyone, but
 `doPost` does and says nothing without the key. The Mac made that random key and keeps it in its keychain; the script only has
-its SHA-256 (`MAC_KEY`). A new Mac makes a new key: its fingerprint is in the log (category "invites"). After changing the
+its SHA-256 (`MAC_KEY`). A new Mac makes a new key: its fingerprint is in the log (category "invites"). The Mac app
+learns the web app's address from `defaults write com.tradeoff.planner.mac scriptAddress <address>`; neither the address
+nor the fingerprint is kept in this repository. After changing the
 script, Deploy › Manage deployments › edit › New version, or the web address keeps running the old one. The timers always run the
 saved script.
 

@@ -20,7 +20,12 @@ enum ScriptLink {
     private struct Reply: Decodable { var invites: [Found]? }
     struct Unanswered: Error {}
 
-    private static let address = URL(string: "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec")!
+    /// Your script's web app address (Deploy › Manage deployments), set once with
+    /// `defaults write com.tradeoff.planner.mac scriptAddress https://script.google.com/macros/s/…/exec`.
+    /// Not set: the Mac waits for the calendar instead.
+    private static var address: URL? {
+        UserDefaults.standard.string(forKey: "scriptAddress").flatMap(URL.init(string:))
+    }
     private static let session: URLSession = {
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = 25
@@ -31,7 +36,7 @@ enum ScriptLink {
 
     /// The invitations still waiting, after passing on `message` (an answer, or which device has the question).
     static func ask(_ message: [String: String] = [:]) async throws -> [Found] {
-        guard let key else { throw Unanswered() }
+        guard let key, let address else { throw Unanswered() }
         var request = URLRequest(url: address)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -4,3 +4,10 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 .swiftpm/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+.env
+*.local.xcconfig

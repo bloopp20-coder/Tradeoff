@@ -642,7 +642,8 @@ function durationIn(work) {
 
 // ---------------------------------------------------------------- Asked by the Mac app
 
-// The Mac app makes a random key and keeps it in its keychain. This is only its fingerprint (SHA-256), so it opens nothing.
+// The Mac app makes a random key and keeps it in its keychain. Paste only its fingerprint (SHA-256, shown in the Mac
+// app's log, category "invites") here; it opens nothing by itself. Empty: the web app answers nobody.
 var MAC_KEY = '';
 
 /** Checks the mail now and says which invitations wait for you. Without the Mac's key it does and says nothing. */
